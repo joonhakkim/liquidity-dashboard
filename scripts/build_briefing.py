@@ -534,19 +534,21 @@ def main():
             if p is None:
                 return "<b class='up'>신규</b>"
             return f"{p}" + (f" <span class='{'up' if p > r['rk'] else 'dn'}'>{'▲' if p > r['rk'] else '▼'}</span>" if p != r["rk"] else "")
+        def wins(v):    # v[22..25] = 최근 3·5·7·10거래일 중 코스피를 이긴 날 수
+            return "".join(f"<td class='{'wl' if i == 0 else ''}'>{'-' if v[22 + i] is None else format(v[22 + i], '.0f')}</td>" for i in range(4))
         def qrow(r):
             v = r["v"]
             tag = " <span style='color:#e67700;font-size:9px'>흑전</span>" if v[12] == 1 else ""
             return ("<tr>" + f"<td><b>{r['rk']}</b></td><td>{prev_s(r)}</td><td style='text-align:left'>{r['n']}{tag}</td><td class='sub' style='text-align:left'>{r['s']}</td>"
                     f"<td>{r['cap']:,}</td><td><b>{r['tot']:.1f}</b></td>"
                     f"<td class='{cv(v[0])}'>{fv(v[0])}</td><td class='{cv(v[5])}'>{fv(v[5])}</td><td class='{cv(v[6])}'>{fv(v[6])}</td>"
-                    f"<td class='{cv(v[11])}'>{fv(v[11])}</td><td>{yoy_s(v[9])}</td><td>{fv(v[13])}</td><td>{fv(v[8])}</td><td class='memo'></td></tr>")
+                    f"<td class='{cv(v[11])}'>{fv(v[11])}</td><td>{yoy_s(v[9])}</td><td>{fv(v[13])}</td><td>{fv(v[8])}</td>{wins(v)}</tr>")
         top20 = "".join(qrow(r) for r in QB["rows"] if r.get("grp") == "A")
         keep_rows = [r for r in QB["rows"] if r.get("grp") == "B"]
         def krow(r):
-            return f"<tr><td>{r['rk']}</td><td style='text-align:left'>{r['n']}</td><td class='sub' style='text-align:left'>{r['s']}</td><td>{r['tot']:.1f}</td><td>{r['v'][22]:.0f}/3 · {r['v'][25]:.0f}/10</td><td>{prev_s(r)}</td></tr>"
+            return f"<tr><td>{r['rk']}</td><td style='text-align:left'>{r['n']}</td><td class='sub' style='text-align:left'>{r['s']}</td><td>{r['tot']:.1f}</td>{wins(r['v'])}<td>{prev_s(r)}</td></tr>"
         half = (len(keep_rows) + 1) // 2
-        keep_tbl = "".join(f"<div><table><tr><th>순위</th><th>종목</th><th>섹터</th><th>총점</th><th>이긴 날</th><th>1주 전</th></tr>{''.join(krow(r) for r in part)}</table></div>"
+        keep_tbl = "".join(f"<div><table><tr><th>순위</th><th>종목</th><th>섹터</th><th>총점</th><th class='wl'>3일</th><th>5일</th><th>7일</th><th>10일</th><th>1주 전</th></tr>{''.join(krow(r) for r in part)}</table></div>"
                            for part in (keep_rows[:half], keep_rows[half:]))
         dr = QB["dropped"]
         drop_txt = ("1주 전 추천 40 중 빠짐: " + ", ".join(f"<b>{n}</b>" for _c, n, _p in dr[:8]) + (f" 외 {len(dr) - 8}개" if len(dr) > 8 else "")) if dr else "1주 전 추천 40에서 빠진 종목 없음."
@@ -561,8 +563,8 @@ def main():
   <div class="qguide"><b>{rname} 가중치</b> {' · '.join(f'{k} <b>{w}</b>' for k, w in QB['weights'].items())}
     &nbsp;|&nbsp; <b>강세 지속</b> 5일 중 3일↑·7일 중 4일↑ 코스피를 이긴 종목 · <b>반등 시작</b> 10일 중 4일↓였다가 3일 중 2일↑ · 각각 총점 순.
     과거 검증(1달 코스피 대비): 총점 상위 20 +2.2%p, 강세 +0.4%p, 반등 -1.3%p → 후보 찾기용.</div>
-  <h2>① 강세 지속 <span class="sub">총점 = {rname} 가중 백분위(0~100) · 1M·OP 변화·YoY = % · 외인 = 보유율 % · 시총/OP2 = 내년 영업이익 대비 배수</span></h2>
-  <table class="qr"><tr><th>#</th><th>1주 전</th><th style="text-align:left">종목</th><th style="text-align:left">섹터</th><th>시총(억)</th><th>총점</th><th>1M%</th><th>FY1 OP<br>1M</th><th>FY2 OP<br>1M</th><th>FY1 OP<br>3M</th><th>TTM<br>YoY</th><th>외인%</th><th>시총/<br>OP2</th><th class='memo' style='text-align:left'>비고</th></tr>{top20}</table>
+  <h2>① 강세 지속 <span class="sub">승 = 최근 3·5·7·10거래일 중 코스피를 이긴 날 수 · 총점 = {rname} 가중 백분위(0~100) · 1M·OP 변화·YoY = % · 외인 = 보유율 % · 시총/OP2 = 내년 영업이익 대비 배수</span></h2>
+  <table class="qr"><tr><th>#</th><th>1주 전</th><th style="text-align:left">종목</th><th style="text-align:left">섹터</th><th>시총(억)</th><th>총점</th><th>1M%</th><th>FY1 OP<br>1M</th><th>FY2 OP<br>1M</th><th>FY1 OP<br>3M</th><th>TTM<br>YoY</th><th>외인%</th><th>시총/<br>OP2</th><th class='wl'>3일<br>승</th><th>5일<br>승</th><th>7일<br>승</th><th>10일<br>승</th></tr>{top20}</table>
   <h2>② 반등 시작</h2>
   <div class="grid2">{keep_tbl}</div>
   <div class="note" style="font-size:10px;color:#495057">{drop_txt}</div>
@@ -599,7 +601,7 @@ def main():
   .qtbl td {{ padding:1px 4px; font-size:9.5px; line-height:1.35; }} .qtbl .chip {{ margin-right:6px; }}
   .note {{ color:#868e96; font-size:9.5px; margin-top:4px; }}
   table.qr td, table.qr th {{ padding:2px 4px; font-size:9.8px; }} table.qr td {{ height:6.2mm; }} table.qr tr:nth-child(even) td {{ background:#f8f9fa; }}
-  table.qr th.memo, table.qr td.memo {{ width:52mm; border-left:1px solid #ced4da; }} table.qr td.memo {{ border-bottom:1px solid #adb5bd; background:#fff !important; }}
+  table.qr th.wl, table.qr td.wl {{ border-left:1px solid #ced4da; }}
   .btn {{ position:fixed; right:16px; top:12px; background:#212529; color:#fff; border:0; border-radius:6px; padding:6px 12px; cursor:pointer; }}
 </style></head><body>
 <button class="btn noprint" onclick="window.print()">인쇄 / PDF</button>
