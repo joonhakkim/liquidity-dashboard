@@ -86,6 +86,8 @@ def main():
         op = pd.read_csv(OP_BAND_SUMMARY_PATH, dtype={"code": str}, usecols=["code", "latest_mktcap"])
         cap = dict(zip(op["code"].str.lstrip("A"), op["latest_mktcap"]))
     kc = krx_caps(days[-1])     # 밴드 파일에 없는 종목(프로티나 등 145개)도 시총이 있게: KRX 전 종목 시총 우선
+    if not kc:                  # 오늘 KRX 자료가 아직 없으면(시총으로 이어 붙인 날) 전일 것으로 빈 종목만 채움
+        kc = {c: v for c, v in krx_caps(days[-2]).items() if c not in cap or pd.isna(cap[c])}
     cap.update({c: v for c, v in kc.items() if np.isfinite(v)})
     print(f"시총: KRX {len(kc)}종목, 없는 종목 {sum(1 for c in codes if pd.isna(cap.get(c, np.nan)))}개")
     sectors, _ = assign_sectors(meta)

@@ -38,6 +38,7 @@ BASE_DIR = os.path.join(os.path.dirname(__file__), "..")
 DATA_DIR = os.path.join(BASE_DIR, "data")
 DOCS_DIR = os.path.join(BASE_DIR, "docs")
 PRICES_PATH = os.path.join(DATA_DIR, "bollinger_prices.csv")
+MKTCAP_CACHE_PATH = os.path.join(DATA_DIR, "screening", "cache", "op_band_mktcap_daily.pkl")
 NAVER_SECTOR_PATH = os.path.join(DATA_DIR, "sector_map.csv")
 KOSPI_CACHE_PATH = os.path.join(DATA_DIR, "kospi_index_cache.csv")
 SUMMARY_PATH = os.path.join(DATA_DIR, "screening", "relative_strength_summary.csv")
@@ -79,7 +80,36 @@ def read_recent_prices(path, keep_days=KEEP_DAYS):
         ch = ch[ch["date"] >= cutoff]
         if len(ch):
             chunks.append(ch)
-    return pd.concat(chunks, ignore_index=True)
+    return extend_with_mktcap(pd.concat(chunks, ignore_index=True))
+
+
+def extend_with_mktcap(df, path=MKTCAP_CACHE_PATH):
+    """KRX 확정 가격이 아직 없는 날은 사용자가 올린 '기업 밴드 찾기 2 - 갱신용' 시가총액(OP밴드 빌드가 저장한 캐시)의
+    변화율로 종가를 이어 붙인다(2026-11-30 사용자 "내가 지금 시가총액으로 올려주는걸로 ... 바뀌게"). 확정 가격이 들어오면
+    그 날짜는 자동으로 확정값이 된다. 시총 파일에 없는 종목은 붙이지 않는다. 증자·분할로 시총만 바뀌는 날은 어긋날 수 있음."""
+    if not os.path.exists(path):
+        return df
+    try:
+        cap = pd.read_pickle(path)
+    except Exception as e:  # noqa: BLE001
+        print(f"경고: 시총 캐시를 못 읽음({type(e).__name__}) - 확정 가격까지만 사용")
+        return df
+    last = df["date"].max()
+    cap.index = pd.to_datetime(cap.index).strftime("%Y%m%d")
+    cap.columns = [str(c).lstrip("A") for c in cap.columns]
+    new_days = [d for d in cap.index if d > last]
+    if not new_days or last not in cap.index:
+        return df
+    base = df[df["date"] == last]
+    base = base[base["code"].isin(cap.columns)]
+    c0 = cap.loc[last].reindex(base["code"]).to_numpy(dtype=float)
+    add = []
+    for d in new_days:
+        ratio = cap.loc[d].reindex(base["code"]).to_numpy(dtype=float) / c0
+        x = base.assign(date=d, close=base["close"].to_numpy(dtype=float) * ratio)
+        add.append(x[x["close"].notna() & (x["close"] > 0)])
+    print(f"시총으로 이어 붙인 날: {', '.join(new_days)} ({len(add[-1])}종목)")
+    return pd.concat([df] + add, ignore_index=True)
 
 
 def load_kospi_series():
