@@ -168,7 +168,6 @@ TEMPLATE = r"""<!doctype html>
   .distx { display:flex; gap:4px; font-size:11px; color:#9aa0a6; } .distx div { flex:1; text-align:center; }
   .gr { display:inline-block; padding:1px 7px; border-radius:4px; color:#111; font-size:12px; }
   .gr.g1 { background:#8ea9db; } .gr.g2 { background:#b4c6e7; } .gr.g3 { background:#ffe699; } .gr.g4 { background:#f4b084; } .gr.g5 { background:#c65911; color:#fff; }
-  .gr .tag { color:inherit; border-color:rgba(0,0,0,.25); }
   .rb { display:inline-block; background:#2f9e44; color:#fff; border-radius:4px; padding:1px 6px; font-size:11px; font-weight:bold; }
   .tag { font-size:10px; color:#9aa0a6; border:1px solid #2a2e37; border-radius:4px; padding:0 3px; margin-left:3px; }
 </style>
@@ -182,7 +181,7 @@ TEMPLATE = r"""<!doctype html>
     <b>하락일 승</b>·<b>상승일 승</b>은 10일 중 코스피가 내린 날·오른 날만 따로 센 것. 거래정지·±31% 넘는 날(분할 등)은 세지 않음(분모에서 빠짐).
     <b>초과</b> = 그 기간 누적 수익률 − 코스피 누적 수익률(%p). 같은 승수면 초과가 큰 순.<br>
     <b>반등 시작</b> = 10일 중 4일 이하였다가 최근 3일 중 2일 이상 이긴 종목(5일 3승·7일 4승을 이미 채운 종목은 제외). '반등 시작 먼저'를 체크하면 맨 위에 모임(3일 승 → 3일 초과 순). 후보를 찾는 표시이며, 과거 검증에서 이 묶음의 1달 뒤 성과는 코스피보다 낮았음(-1.3%p).<br>
-    <b>등급</b> = 5일 승 + 7일 승(최대 12). 종목명 배경색:
+    <b>등급</b> = 5일 승 + 7일 승(최대 12). 섹터 옆 '등급' 칸:
     <span class="gr g1">최하 0~2</span> <span class="gr g2">하 3~5</span> <span class="gr g3">중 6</span> <span class="gr g4">상 7~9</span> <span class="gr g5">최상 10~12</span>
   </div>
   <div class="box">
@@ -264,7 +263,7 @@ function render(){
   }
   const topn = +document.getElementById('topn').value;
   document.getElementById('cnt').textContent = `조건 맞는 종목 ${rows.length.toLocaleString()}개 (반등 시작 ${rows.filter(r=>r.rb).length.toLocaleString()}개)`;
-  const H = [['#','#'],['rb','표시','l'],['n','종목','l'],['gs','등급','l'],['s','섹터','l'],['cap','시총(억)']]
+  const H = [['#','#'],['rb','표시','l'],['n','종목','l'],['s','섹터','l'],['gs','등급','l'],['cap','시총(억)']]
     .concat(D.windows.map(n=>['w'+n, n+'일 승'])).concat([['dw','하락일 승'],['uw','상승일 승']])
     .concat(D.windows.map(n=>['x'+n, n+'일 초과%p'])).concat([['strip','최근 10일 (왼쪽=오래된 날)','l']]);
   const kHead = D.days.map(x=>`<span class="sq ${x.k<0?'dn':''}" style="background:${x.k<0?'#1b2740':'#3b1d1d'}" title="${x.d} 코스피 ${f(x.k,2)}%"></span>`).join('');
@@ -272,7 +271,7 @@ function render(){
   h += rows.slice(0, topn).map((r,i)=>{
     const strip = r.d.map((x,j)=>`<span class="sq ${x==null?'n':x?'w':'l'} ${D.days[j].k<0?'dn':''}" title="${D.days[j].d} 코스피 ${f(D.days[j].k,2)}% / 초과 ${f(r.e[j],2)}%p"></span>`).join('');
     const gn = ['','최하','하','중','상','최상'][r.g];
-    return `<tr><td>${i+1}</td><td class="l">${r.rb?'<span class="rb">반등 시작</span>':''}</td><td class="l"><span class="gr g${r.g}">${r.n}<span class="tag">${r.m==='P'?'P':'Q'}</span></span></td><td class="l sub">${gn} ${r.gs}</td><td class="l sub">${r.s}${r.ss==='N'?'<span class="tag">N</span>':''}</td>
+    return `<tr><td>${i+1}</td><td class="l">${r.rb?'<span class="rb">반등 시작</span>':''}</td><td class="l">${r.n}<span class="tag">${r.m==='P'?'P':'Q'}</span></td><td class="l sub">${r.s}${r.ss==='N'?'<span class="tag">N</span>':''}</td><td class="l"><span class="gr g${r.g}" title="5일 승 + 7일 승 = ${r.gs}">${gn}</span></td>
       <td>${r.cap==null?'-':r.cap.toLocaleString()}</td>` +
       D.windows.map(n=>`<td${n===N?' style="font-weight:bold;color:#fff"':''}>${r['w'+n]}/${r['t'+n]}</td>`).join('') +
       `<td>${r.dw}/${r.dt}</td><td>${r.uw}/${r.ut}</td>` +
