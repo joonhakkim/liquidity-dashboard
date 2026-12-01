@@ -44,12 +44,12 @@
 <body>
   <a class="back" href="index.html">&larr; 홈</a>
   <h1>시장 대비 강한 종목 <span style="font-size:13px;color:#9aa0a6;font-weight:normal">최근 3·5·7·10거래일 중 코스피를 이긴 날 수</span></h1>
-  <div class="updated">최종 갱신: 2026-12-01 10:00 &middot; 기준일 2026-11-30 &middot; 코스피·코스닥 보통주 2,570종목</div>
+  <div class="updated">최종 갱신: 2026-12-01 10:08 &middot; 기준일 2026-11-30 &middot; 코스피·코스닥 보통주 2,570종목</div>
   <div class="note">
     <b>이긴 날</b> = 그날 종목 등락률이 코스피 등락률보다 높은 날(코스피 하락일엔 덜 빠지고, 상승일엔 더 오른 날). 코스닥 종목도 코스피 대비.
     <b>하락일 승</b>·<b>상승일 승</b>은 10일 중 코스피가 내린 날·오른 날만 따로 센 것. 거래정지·±31% 넘는 날(분할 등)은 세지 않음(분모에서 빠짐).
     <b>초과</b> = 그 기간 누적 수익률 − 코스피 누적 수익률(%p). 같은 승수면 초과가 큰 순.<br>
-    <b>반등 시작</b> = 10일 중 4일 이하였다가 최근 3일 중 2일 이상 이긴 종목(5일 3승·7일 4승을 이미 채운 종목은 제외). 표 맨 앞에 먼저 나옴(3일 승 → 3일 초과 순). 후보를 찾는 표시이며, 과거 검증에서 이 묶음의 1달 뒤 성과는 코스피보다 낮았음(-1.3%p).<br>
+    <b>반등 시작</b> = 10일 중 4일 이하였다가 최근 3일 중 2일 이상 이긴 종목(5일 3승·7일 4승을 이미 채운 종목은 제외). '반등 시작 먼저'를 체크하면 맨 위에 모임(3일 승 → 3일 초과 순). 후보를 찾는 표시이며, 과거 검증에서 이 묶음의 1달 뒤 성과는 코스피보다 낮았음(-1.3%p).<br>
     <b>등급</b> = 5일 승 + 7일 승(최대 12). 종목명 배경색:
     <span class="gr g1">최하 0~2</span> <span class="gr g2">하 3~5</span> <span class="gr g3">중 6</span> <span class="gr g4">상 7~9</span> <span class="gr g5">최상 10~12</span>
   </div>
@@ -62,7 +62,7 @@
     시장 <select id="mkt"><option value="">전체</option><option value="P">코스피</option><option value="Q">코스닥</option></select>
     시총 하한(억) <input type="number" id="minCap" value="2000" step="500">
     최소 이긴 날 <select id="minW"></select>
-    <label><input type="checkbox" id="rbFirst" checked> 반등 시작 먼저</label>
+    <label><input type="checkbox" id="rbFirst"> 반등 시작 먼저</label>
     <label><input type="checkbox" id="rbOnly"> 반등 시작만</label>
     등급 <select id="grade"><option value="">전체</option><option value="5">최상</option><option value="4">상</option><option value="3">중</option><option value="2">하</option><option value="1">최하</option></select>
     <label><input type="checkbox" id="all3"> 3·5·7·10일 모두 승률 ≥ <input type="number" id="allPct" value="70" step="10" style="width:46px">%</label>
