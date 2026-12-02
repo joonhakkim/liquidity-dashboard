@@ -56,8 +56,21 @@ def krx_caps(day):
     return out
 
 
-def main():
+def main(live=None):
+    """live = {"date": "YYYYMMDD", "ret": {코드: 오늘 등락률(소수)}, "kospi": 코스피 현재값, "ts": "HH:MM"} 이면 오늘 장중 잠정 한 줄을 붙여
+    html만 만든다(live_beat_days.py, 2026-12-02 사용자 "9:10/10시/13시 잠정 반영, 확정은 갱신용 파일 올리면"). 이미 그 날짜 값(확정 또는
+    갱신용 시총)이 있으면 붙이지 않는다."""
     df = read_recent_prices(PRICES_PATH, keep_days=45)
+    live_on = False
+    if live and live["date"] > df["date"].max():
+        last = df["date"].max()
+        base = df[df["date"] == last]
+        r = base["code"].map(live["ret"]).astype(float)
+        add = base.assign(date=live["date"], close=base["close"].astype(float) * (1 + r))
+        add = add[add["close"].notna() & (add["close"] > 0)]
+        df = pd.concat([df, add], ignore_index=True)
+        live_on = True
+        print(f"장중 잠정 {live['date']} {live['ts']} ({len(add)}종목)")
     wide = df.pivot_table(index="date", columns="code", values="close", aggfunc="last").sort_index()
     cnt = wide.notna().sum(axis=1)
     while len(cnt) > 1 and cnt.iloc[-1] < 0.9 * cnt.iloc[-20:-1].median():   # 일부 종목만 들어온 마지막 날은 뺀다
@@ -73,6 +86,11 @@ def main():
     R = R.iloc[-NDAYS:]
     days = list(R.index)
     kospi = load_kospi_series()
+    if live_on:
+        kospi[live["date"]] = live["kospi"]
+        chk = live["kospi"] / kospi[last] - 1      # 마지막 확정일이 어제가 아니면(휴장 등) 등락률이 어긋나므로 중단
+        if abs(chk - live["kospi_ret"]) > 0.003:
+            raise SystemExit(f"코스피 {chk:+.2%} != 지수 등락률 {live['kospi_ret']:+.2%} - 기준일 불일치, 잠정 반영 중단")
     miss = [d for d in days + [wide.index[-NDAYS - 1]] if d not in kospi]
     if miss:
         raise SystemExit(f"코스피 지수에 없는 날짜: {miss}")
@@ -114,11 +132,13 @@ def main():
               "wins": int(win.loc[d].sum()), "tot": int(win.loc[d].notna().sum())} for d in days]
     asof = days[-1]
     payload = {"asof": f"{asof[:4]}-{asof[4:6]}-{asof[6:]}", "days": kdays, "windows": WINDOWS, "rows": rows}
+    label = payload["asof"] + (f" 장중 잠정 {live['ts']}" if live_on else "")
 
     out = pd.DataFrame([{k: v for k, v in r.items() if k not in ("d", "e")} for r in rows])
-    out.to_csv(SUMMARY_PATH, index=False, encoding="utf-8-sig")
+    if not live_on:
+        out.to_csv(SUMMARY_PATH, index=False, encoding="utf-8-sig")
     html = (TEMPLATE.replace("__UPDATED__", datetime.now().strftime("%Y-%m-%d %H:%M"))
-            .replace("__ASOF__", payload["asof"]).replace("__N__", f"{len(rows):,}")
+            .replace("__ASOF__", label).replace("__N__", f"{len(rows):,}")
             .replace("__DATA__", json.dumps(payload, ensure_ascii=False, separators=(",", ":"))))
     with open(OUT_PATH, "w", encoding="utf-8") as f:
         f.write(html)
