@@ -850,23 +850,23 @@
 2026-12-02,kosdaq_long_short_index,new_entry_pct,코스메카코리아,241710,3.0,,2026-12-03T07:33:31.202906
 2026-12-02,kosdaq_long_short_index,increase_pct,KODEX 코스닥150선물인버스,251340,5.0,,2026-12-03T07:33:31.202906
 2026-12-02,shield_mp,new_entry_pct,CJ ENM,035760,3.0,,2026-12-03T07:33:31.603818
-2026-12-03,troy_mp,reduce_pct,SFA반도체,036540,1.0,,
-2026-12-03,troy_mp,increase_pct,프로티나,468530,1.0,,
-2026-12-03,troy_mp,reduce_pct,로보티즈,108490,1.0,,
-2026-12-03,troy_mp,reduce_pct,삼현,437730,1.0,,
-2026-12-03,troy_mp,reduce_pct,레인보우로보틱스,277810,1.0,,
-2026-12-03,troy_mp,new_entry_pct,알지노믹스,476830,2.0,,
-2026-12-03,troy_mp,new_entry_pct,CJ ENM,035760,2.0,,
-2026-12-03,mingu_mp,reduce_pct,샘씨엔에스,252990,3.0,,
-2026-12-03,mingu_mp,increase_pct,삼화콘덴서,001820,3.0,,
-2026-12-03,mingu_mp,new_entry_pct,헥토파이낸셜,234340,6.0,,
-2026-12-03,mingu_mp,exit,상신이디피,091580,,,
-2026-12-03,kosdaq_long_short_index,increase_pct,리브스메드,491000,1.0,,
-2026-12-03,kosdaq_long_short_index,increase_pct,뷰노,338220,1.0,,
-2026-12-03,kosdaq_long_short_index,increase_pct,프로티나,468530,1.0,,
-2026-12-03,kosdaq_long_short_index,increase_pct,케이엠더블유,032500,1.0,,
-2026-12-03,kosdaq_long_short_index,reduce_pct,파마리서치,214450,7.0,,
-2026-12-03,kosdaq_long_short_index,new_entry_pct,와이지-원,019210,3.0,,
-2026-12-03,kosdaq_long_short_index,new_entry_pct,RFHIC,218410,3.0,,
-2026-12-03,shield_mp,increase_pct,에이피알,278470,1.0,,
-2026-12-03,shield_mp,increase_pct,CJ ENM,035760,1.0,,
+2026-12-03,troy_mp,reduce_pct,SFA반도체,036540,1.0,,2026-12-03T20:06:40.415231
+2026-12-03,troy_mp,increase_pct,프로티나,468530,1.0,,2026-12-03T20:06:40.415231
+2026-12-03,troy_mp,reduce_pct,로보티즈,108490,1.0,,2026-12-03T20:06:40.415231
+2026-12-03,troy_mp,reduce_pct,삼현,437730,1.0,,2026-12-03T20:06:40.415231
+2026-12-03,troy_mp,reduce_pct,레인보우로보틱스,277810,1.0,,2026-12-03T20:06:40.415231
+2026-12-03,troy_mp,new_entry_pct,알지노믹스,476830,2.0,,2026-12-03T20:06:40.415231
+2026-12-03,troy_mp,new_entry_pct,CJ ENM,035760,2.0,,2026-12-03T20:06:40.415231
+2026-12-03,mingu_mp,reduce_pct,샘씨엔에스,252990,3.0,,2026-12-03T20:06:40.177820
+2026-12-03,mingu_mp,increase_pct,삼화콘덴서,001820,3.0,,2026-12-03T20:06:40.177820
+2026-12-03,mingu_mp,new_entry_pct,헥토파이낸셜,234340,6.0,,2026-12-03T20:06:40.177820
+2026-12-03,mingu_mp,exit,상신이디피,091580,,,2026-12-03T20:06:40.177820
+2026-12-03,kosdaq_long_short_index,increase_pct,리브스메드,491000,1.0,,2026-12-03T20:06:40.120819
+2026-12-03,kosdaq_long_short_index,increase_pct,뷰노,338220,1.0,,2026-12-03T20:06:40.120819
+2026-12-03,kosdaq_long_short_index,increase_pct,프로티나,468530,1.0,,2026-12-03T20:06:40.120819
+2026-12-03,kosdaq_long_short_index,increase_pct,케이엠더블유,032500,1.0,,2026-12-03T20:06:40.120819
+2026-12-03,kosdaq_long_short_index,reduce_pct,파마리서치,214450,7.0,,2026-12-03T20:06:40.120819
+2026-12-03,kosdaq_long_short_index,new_entry_pct,와이지-원,019210,3.0,,2026-12-03T20:06:40.120819
+2026-12-03,kosdaq_long_short_index,new_entry_pct,RFHIC,218410,3.0,,2026-12-03T20:06:40.120819
+2026-12-03,shield_mp,increase_pct,에이피알,278470,1.0,,2026-12-03T20:06:40.223331
+2026-12-03,shield_mp,increase_pct,CJ ENM,035760,1.0,,2026-12-03T20:06:40.223331
