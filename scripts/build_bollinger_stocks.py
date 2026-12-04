@@ -1,0 +1,411 @@
+"""
+종목별 볼린저 밴드 페이지(docs/bollinger_stocks.html) - 2026-12-04 사용자 요청("모든 종목의 볼린저 밴드를 보는 홈페이지").
+
+- 가격: data/bollinger_prices.csv(코스피+코스닥 전종목 일별 종가). 확정 종가가 아직 없는 날은 상대강도 페이지와 같이
+  '기업 밴드 찾기 2 - 갱신용' 시총 변화율로 이어 붙인다(read_recent_prices -> extend_with_mktcap).
+- 수정주가가 아니라서 하루 ±31% 넘게 움직인 날(가격제한폭 30% 밖 = 분할·병합·감자 등)은 그 이전 종가 전부에
+  비율을 곱해 이어 붙인다(차트와 밴드가 분할일에 끊기지 않게). 실제 상한가/하한가(30%)는 건드리지 않음.
+- 표(기본 20일·2σ)는 Python이 미리 계산: %B, 상태(상단 돌파/근접/중간/하단 근접/이탈), 돌파·이탈 연속일,
+  밴드폭(%)과 1년 백분위(낮을수록 수축 = 스퀴즈), 스퀴즈 후 상단 돌파, 20일선 기울기, 중심선 대비 이격.
+- 종목을 누르면 docs/bollinger_stock_data/{코드}.json(종가 2년)을 불러와 브라우저에서 기간(N)·σ를 바꿔가며
+  가격+밴드 / %B / 밴드폭 차트를 그린다. 날짜 배열은 페이지에 한 번만 둔다.
+- 유니버스: 코스피+코스닥 보통주(스팩/우선주/리츠 제외), 기준일에 가격이 있고 20거래일 이상인 종목.
+파이프라인: run_pipeline.py에서 build_bollinger_breakout.py 다음(재시도 단계 포함), 밴드 갱신 체인에서 build_beat_days 다음.
+"""
+import json
+import os
+import sys
+from datetime import datetime
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, os.path.dirname(__file__))
+from build_relative_strength import (MKTCAP_CACHE_PATH, PRICES_PATH, assign_sectors,  # noqa: E402
+                                     exclusion_mask, read_recent_prices)
+
+BASE_DIR = os.path.join(os.path.dirname(__file__), "..")
+OUT_PATH = os.path.join(BASE_DIR, "docs", "bollinger_stocks.html")
+DETAIL_DIR = os.path.join(BASE_DIR, "docs", "bollinger_stock_data")
+OP_BAND_SUMMARY_PATH = os.path.join(BASE_DIR, "data", "screening", "op_band_summary.csv")
+KEEP_DAYS = 760          # 달력일 - 약 2년(500거래일)
+N, K = 20, 2.0           # 표 기본값(차트는 브라우저에서 바꿀 수 있음)
+PCT_WIN = 250            # 밴드폭 백분위 기간(1년)
+SQUEEZE = 10             # 밴드폭 1년 백분위 이하 = 스퀴즈
+SPLIT_MOVE = 0.31
+
+
+def adjust_splits(wide):
+    """하루 ±31% 초과 변동일 이전 종가를 그 비율로 맞춘다(뒤에서부터 누적)."""
+    r = wide / wide.shift(1)
+    bad = (r - 1).abs() > SPLIT_MOVE
+    f = r.where(bad, 1.0).fillna(1.0)
+    # t일 이전(=t-1까지) 가격에 r_t를 곱한다 -> 뒤쪽 누적곱을 한 칸 당겨서
+    fac = f.iloc[::-1].cumprod().iloc[::-1].shift(-1).fillna(1.0)
+    return wide * fac, int(bad.values.sum())
+
+
+def load_caps(codes):
+    cap = {}
+    try:
+        c = pd.read_pickle(MKTCAP_CACHE_PATH)
+        last = c.iloc[-1]
+        cap = {str(k).lstrip("A"): v for k, v in last.items() if pd.notna(v)}
+    except Exception as e:  # noqa: BLE001
+        print(f"경고: 시총 캐시를 못 읽음({type(e).__name__})")
+    if os.path.exists(OP_BAND_SUMMARY_PATH):
+        op = pd.read_csv(OP_BAND_SUMMARY_PATH, dtype={"code": str}, usecols=["code", "latest_mktcap"])
+        for k, v in zip(op["code"].str.lstrip("A"), op["latest_mktcap"]):
+            if k not in cap and pd.notna(v):
+                cap[k] = v
+    return {c: int(round(cap[c] / 1e8)) for c in codes if c in cap and np.isfinite(cap[c])}
+
+
+def rnd(v):
+    if v is None or not np.isfinite(v):
+        return None
+    a = abs(v)
+    if a >= 10000:
+        return int(round(v))
+    if a >= 100:
+        return round(float(v), 1)
+    return round(float(v), 2)
+
+
+def main():
+    df = read_recent_prices(PRICES_PATH, keep_days=KEEP_DAYS)
+    wide = df.pivot_table(index="date", columns="code", values="close", aggfunc="last").sort_index()
+    cnt = wide.notna().sum(axis=1)
+    while len(cnt) > 1 and cnt.iloc[-1] < 0.9 * cnt.iloc[-20:-1].median():   # 덜 찬 마지막 날은 버림
+        wide, cnt = wide.iloc[:-1], cnt.iloc[:-1]
+    meta = df.sort_values("date").groupby("code").agg(name=("name", "last"), market=("market", "last")).loc[wide.columns]
+    meta = meta[~exclusion_mask(meta)]
+    wide = wide[meta.index]
+    wide = wide.loc[:, wide.iloc[-1].notna() & (wide.notna().sum() >= N)]
+    meta = meta.loc[wide.columns]
+    wide, n_split = adjust_splits(wide)
+    codes = list(wide.columns)
+    dates = [datetime.strptime(d, "%Y%m%d").strftime("%Y-%m-%d") for d in wide.index]
+
+    mid = wide.rolling(N, min_periods=N).mean()
+    sd = wide.rolling(N, min_periods=N).std(ddof=0)
+    up, lo = mid + K * sd, mid - K * sd
+    pb = (wide - lo) / (up - lo)
+    bw = (up - lo) / mid * 100
+    bwp = bw.rolling(PCT_WIN, min_periods=60).rank(pct=True) * 100
+    above, below = wide > up, wide < lo
+
+    def run_len(mask):
+        # 끝에서부터 연속 True 개수
+        m = mask.values[::-1]
+        out = np.zeros(m.shape[1], dtype=int)
+        alive = np.ones(m.shape[1], dtype=bool)
+        for row in m:
+            alive &= row
+            if not alive.any():
+                break
+            out += alive
+        return out
+
+    ra, rb = run_len(above), run_len(below)
+    # 최근 상단 돌파 후 지난 거래일(20일 안에서만)
+    last20 = above.values[-20:][::-1]
+    since_up = np.where(last20.any(axis=0), last20.argmax(axis=0), -1)
+    sq_recent = (bwp.iloc[-10:] <= SQUEEZE).any().values
+    sectors, _ = assign_sectors(meta)
+    caps = load_caps(codes)
+
+    rows = []
+    L = len(wide) - 1
+    for j, c in enumerate(codes):
+        x = wide[c].values
+        p = pb[c].iloc[-1]
+        if not np.isfinite(p):
+            continue
+        state = 2 if above[c].iloc[-1] else -2 if below[c].iloc[-1] else 1 if p >= 0.8 else -1 if p <= 0.2 else 0
+        m = mid[c].values
+        slope = (m[-1] / m[-6] - 1) * 100 if L >= 5 and np.isfinite(m[-6]) else np.nan
+        sec, src = sectors.get(c, ("미분류", ""))
+        rows.append({
+            "c": c, "n": meta.at[c, "name"], "m": "P" if meta.at[c, "market"] == "KOSPI" else "Q",
+            "s": sec, "u": 1 if src == "U" else 0, "cap": caps.get(c),
+            "px": rnd(x[-1]),
+            "d1": None if not np.isfinite(x[-2]) else round((x[-1] / x[-2] - 1) * 100, 2),
+            "d20": None if L < 20 or not np.isfinite(x[-21]) else round((x[-1] / x[-21] - 1) * 100, 1),
+            "st": state, "pb": round(float(p) * 100, 1),
+            "run": int(ra[j] if state == 2 else rb[j] if state == -2 else 0),
+            "su": int(since_up[j]),
+            "bw": rnd(bw[c].iloc[-1]),
+            "bwp": None if not np.isfinite(bwp[c].iloc[-1]) else int(round(bwp[c].iloc[-1])),
+            "sqb": 1 if state == 2 and sq_recent[j] else 0,
+            "dm": round((x[-1] / m[-1] - 1) * 100, 1),
+            "sl": None if not np.isfinite(slope) else round(slope, 2),
+        })
+
+    os.makedirs(DETAIL_DIR, exist_ok=True)
+    keep = set()
+    for c in codes:
+        fn = f"{c}.json"
+        keep.add(fn)
+        with open(os.path.join(DETAIL_DIR, fn), "w", encoding="utf-8") as fh:
+            json.dump({"c": [rnd(v) for v in wide[c].values]}, fh, separators=(",", ":"))
+    for fn in os.listdir(DETAIL_DIR):
+        if fn.endswith(".json") and fn not in keep:
+            os.remove(os.path.join(DETAIL_DIR, fn))
+
+    out = {"asof": dates[-1], "dates": dates, "rows": rows, "n": N, "k": K, "sq": SQUEEZE}
+    html = (TEMPLATE.replace("__UPDATED__", datetime.now().strftime("%Y-%m-%d %H:%M")).replace("__ASOF__", dates[-1])
+            .replace("__DATA__", json.dumps(out, ensure_ascii=False, separators=(",", ":"))))
+    with open(OUT_PATH, "w", encoding="utf-8") as fh:
+        fh.write(html)
+    nu = sum(r["st"] == 2 for r in rows)
+    nl = sum(r["st"] == -2 for r in rows)
+    print(f"종목 {len(rows)}개, {dates[0]} ~ {dates[-1]}, 분할 보정 {n_split}건 | 상단 돌파 {nu}, 하단 이탈 {nl} | "
+          f"저장 완료: {OUT_PATH} ({len(html) // 1024}KB), 상세 {DETAIL_DIR}")
+
+
+TEMPLATE = r"""<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>종목 볼린저 밴드</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  body { font-family: -apple-system, "Malgun Gothic", sans-serif; background:#0f1115; color:#e6e6e6; margin:0; padding:24px; }
+  a.back { color:#4dabf7; font-size:13px; text-decoration:none; }
+  h1 { font-size:20px; margin:8px 0 4px 0; }
+  .updated { color:#9aa0a6; font-size:13px; margin-bottom:14px; }
+  .ctl { display:flex; gap:10px; flex-wrap:wrap; align-items:center; font-size:12px; color:#c9ccd1; margin-bottom:12px; }
+  .ctl select, .ctl input { background:#0f1115; color:#e6e6e6; border:1px solid #2a2e37; border-radius:6px; padding:5px 7px; font-family:inherit; font-size:12px; }
+  .ctl input[type=search] { width:170px; }
+  .seg { display:flex; flex-wrap:wrap; gap:4px; }
+  .seg button { background:#1a1d24; border:1px solid #2a2e37; color:#c9ccd1; padding:5px 11px; border-radius:999px; cursor:pointer; font-size:12px; font-family:inherit; }
+  .seg button.active { background:#4dabf7; color:#0f1115; border-color:#4dabf7; font-weight:bold; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:12px; margin-bottom:14px; }
+  .card { background:#1a1d24; border:1px solid #23262e; border-radius:12px; padding:12px 14px; font-size:12px; color:#9aa0a6; cursor:pointer; }
+  .card:hover { border-color:#4dabf7; }
+  .card .val { font-size:20px; font-weight:700; color:#e6e6e6; margin:4px 0; }
+  .box { background:#12151b; border:1px solid #23262e; border-radius:12px; padding:14px 16px; margin-bottom:16px; }
+  .desc { font-size:12px; color:#9aa0a6; margin-bottom:8px; line-height:1.6; }
+  table { border-collapse:collapse; width:100%; font-size:12px; }
+  th, td { padding:5px 7px; border-bottom:1px solid #23262e; text-align:right; white-space:nowrap; }
+  th:nth-child(-n+3), td:nth-child(-n+3) { text-align:left; }
+  th { color:#9aa0a6; font-weight:normal; cursor:pointer; position:sticky; top:0; background:#12151b; z-index:1; } th.sorted { color:#4dabf7; }
+  tr.st { cursor:pointer; } tr.st:hover { background:#1a1f28; }
+  .pos { color:#ff8787; } .neg { color:#74a7ff; } .sub { color:#7c828b; }
+  .tag { display:inline-block; padding:1px 7px; border-radius:999px; font-size:11px; }
+  .t2 { background:#c92a2a; color:#fff; } .t1 { background:#5c2b2b; color:#ffc9c9; } .t0 { background:#2a2e37; color:#c9ccd1; }
+  .tm1 { background:#1f3256; color:#c5d8ff; } .tm2 { background:#1c5bd6; color:#fff; } .sq { background:#7048e8; color:#fff; margin-left:3px; }
+  .bar { position:relative; display:inline-block; width:70px; height:8px; background:#23262e; border-radius:4px; vertical-align:middle; margin-left:6px; }
+  .bar i { position:absolute; top:-2px; width:3px; height:12px; border-radius:2px; background:#e6e6e6; }
+  .bar b { position:absolute; top:0; bottom:0; left:20%; right:20%; background:#2f3540; }
+  .tblwrap { overflow:auto; max-height:70vh; }
+  .more { margin-top:8px; text-align:center; } .more button { background:#1a1d24; border:1px solid #2a2e37; color:#c9ccd1; padding:6px 16px; border-radius:8px; cursor:pointer; }
+  .note { font-size:12px; color:#9aa0a6; line-height:1.75; background:#1a1d24; border-radius:10px; padding:12px 16px; } .note b { color:#ffa94d; }
+  #overlay { display:none; position:fixed; inset:0; background:#000b; z-index:10; overflow:auto; }
+  #overlay.open { display:block; }
+  #panel { background:#12151b; border:1px solid #2a2e37; border-radius:12px; max-width:1100px; margin:24px auto; padding:16px 18px; }
+  #panel h2 { font-size:17px; margin:0 0 4px 0; } #panel .info { font-size:12px; color:#9aa0a6; margin-bottom:10px; }
+  .phead { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; }
+  .pbtn button { background:#2a2e37; color:#e6e6e6; border:0; border-radius:6px; padding:6px 12px; cursor:pointer; margin-left:4px; font-family:inherit; }
+  .cw { position:relative; height:340px; margin-bottom:10px; } .cw.s { height:140px; }
+  .legend { font-size:11px; color:#9aa0a6; margin:-4px 0 10px 0; } .legend span { margin-right:12px; }
+  @media (max-width: 640px) { body { padding:16px; } .cw { height:260px; } .cw.s { height:110px; } #panel { margin:0; border-radius:0; } .ctl input[type=search] { width:120px; } }
+</style>
+</head>
+<body>
+<a class="back" href="index.html">&larr; 홈</a>
+<h1>종목 볼린저 밴드</h1>
+<div class="updated">기준일 __ASOF__ · 갱신 __UPDATED__ · 표는 20일·2σ, 차트는 기간·σ를 바꿀 수 있음</div>
+
+<div class="cards" id="cards"></div>
+
+<div class="box">
+  <div class="ctl">
+    <input type="search" id="q" placeholder="종목명·코드 검색">
+    <select id="mkt"><option value="">전체 시장</option><option value="P">코스피</option><option value="Q">코스닥</option></select>
+    <select id="cap"><option value="0">시총 전체</option><option value="500">500억 이상</option><option value="1000">1,000억 이상</option>
+      <option value="2000" selected>2,000억 이상</option><option value="5000">5,000억 이상</option><option value="10000">1조 이상</option></select>
+    <select id="sec"><option value="">전체 섹터</option></select>
+  </div>
+  <div class="ctl"><div class="seg" id="stf"></div></div>
+  <div class="desc" id="cnt"></div>
+  <div class="tblwrap"><table id="tbl"></table></div>
+  <div class="more" id="more"></div>
+</div>
+
+<div class="note">
+  <b>읽는 법</b> · 볼린저 밴드 = 20일 이동평균(중심선) ± 2 × 20일 표준편차. <b>%B</b> = 밴드 안 위치(0 = 하단, 50 = 중심선, 100 = 상단, 100 초과 = 상단 돌파).
+  <b>밴드폭</b> = (상단 − 하단) / 중심선, <b>폭 백분위</b> = 지금 밴드폭이 최근 1년 중 몇 % 위치인지(낮을수록 수축 = 스퀴즈, 10 이하를 스퀴즈로 표시).
+  <b>스퀴즈 후 돌파</b> = 최근 10일 안에 스퀴즈였다가 오늘 상단을 뚫은 종목. <b>연속</b> = 상단 돌파(하단 이탈)가 이어진 거래일 수.
+  <b>최근 돌파</b> = 20거래일 안에서 마지막으로 상단을 넘은 날이 며칠 전인지(0 = 오늘).<br>
+  종가는 수정주가가 아니라서 하루 ±31% 넘게 움직인 날(분할·병합 등)은 그 이전 가격을 비율로 맞춰 이었습니다. 확정 종가가 아직 없는 날은 '기업 밴드 찾기 2 - 갱신용' 시총 변화로 이어 붙인 값입니다.
+  종목을 누르면 차트가 열리고, ← → 키(또는 이전/다음 버튼)로 지금 표 순서대로 넘겨 볼 수 있습니다.
+</div>
+
+<div id="overlay"><div id="panel">
+  <div class="phead">
+    <div><h2 id="pt"></h2><div class="info" id="pi"></div></div>
+    <div class="pbtn"><button id="prev">← 이전</button><button id="next">다음 →</button><button id="cls">닫기</button></div>
+  </div>
+  <div class="ctl">
+    <div class="seg" id="per"></div>
+    <span>기간</span><select id="pn"><option>10</option><option selected>20</option><option>40</option><option>60</option></select>
+    <span>σ</span><select id="pk"><option>1.5</option><option selected>2</option><option>2.5</option><option>3</option></select>
+  </div>
+  <div class="legend"><span style="color:#e6e6e6">━ 종가</span><span style="color:#ffa94d">┅ 중심선</span><span style="color:#4dabf7">━ 상단·하단</span><span style="color:#ff6b6b">● 상단 돌파</span><span style="color:#74a7ff">● 하단 이탈</span></div>
+  <div class="cw"><canvas id="c1"></canvas></div>
+  <div class="cw s"><canvas id="c2"></canvas></div>
+  <div class="cw s"><canvas id="c3"></canvas></div>
+</div></div>
+
+<script>
+const D = __DATA__;
+const $ = id => document.getElementById(id);
+const ST = {2:['상단 돌파','t2'],1:['상단 근접','t1'],0:['중간','t0'],'-1':['하단 근접','tm1'],'-2':['하단 이탈','tm2']};
+const FILTERS = [['all','전체'],['up','상단 돌파'],['sqb','스퀴즈 후 돌파'],['near','상단 근접'],['rec','최근 5일 돌파'],['sq','스퀴즈'],['lnear','하단 근접'],['low','하단 이탈']];
+let flt = 'all', sortK = 'pb', sortDir = -1, shown = 300, LIST = [];
+const fmt = (v, d=1) => v==null ? '-' : v.toLocaleString(undefined,{minimumFractionDigits:d, maximumFractionDigits:d});
+const pc = (v, d=1) => v==null ? '<span class="sub">-</span>' : `<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${fmt(v,d)}</span>`;
+
+// 섹터 목록
+[...new Set(D.rows.map(r => r.s))].sort((a,b)=>a.localeCompare(b,'ko')).forEach(s => { const o = document.createElement('option'); o.value = o.textContent = s; $('sec').appendChild(o); });
+FILTERS.forEach(([k,l]) => { const b = document.createElement('button'); b.textContent = l; b.dataset.k = k; if (k===flt) b.className='active';
+  b.onclick = () => { flt = k; document.querySelectorAll('#stf button').forEach(x=>x.classList.toggle('active', x.dataset.k===k)); shown = 300; render(); }; $('stf').appendChild(b); });
+
+function base() {
+  const q = $('q').value.trim(), mkt = $('mkt').value, minCap = +$('cap').value, sec = $('sec').value;
+  return D.rows.filter(r => (!mkt || r.m===mkt) && (minCap<=0 || (r.cap!=null && r.cap>=minCap)) && (!sec || r.s===sec)
+    && (!q || r.n.includes(q) || r.c.includes(q)));
+}
+function pass(r) {
+  switch (flt) {
+    case 'up': return r.st===2; case 'sqb': return r.sqb===1; case 'near': return r.st===1; case 'rec': return r.su>=0 && r.su<5;
+    case 'sq': return r.bwp!=null && r.bwp<=D.sq; case 'lnear': return r.st===-1; case 'low': return r.st===-2; default: return true;
+  }
+}
+function cards(B) {
+  const n = B.length || 1, c = f => B.filter(f).length;
+  const items = [['up','상단 돌파', c(r=>r.st===2)], ['sqb','스퀴즈 후 돌파', c(r=>r.sqb===1)], ['sq','스퀴즈(폭 하위 '+D.sq+'%)', c(r=>r.bwp!=null&&r.bwp<=D.sq)],
+                 ['low','하단 이탈', c(r=>r.st===-2)]];
+  const above = c(r=>r.pb>=50);
+  $('cards').innerHTML = items.map(([k,l,v]) => `<div class="card" data-k="${k}">${l}<div class="val">${v.toLocaleString()}</div>${(v/n*100).toFixed(1)}% · 필터 안 ${B.length.toLocaleString()}종목 중</div>`).join('')
+    + `<div class="card" data-k="all">중심선(20일선) 위<div class="val">${(above/n*100).toFixed(1)}%</div>${above.toLocaleString()} / ${B.length.toLocaleString()}종목</div>`;
+  document.querySelectorAll('#cards .card').forEach(el => el.onclick = () => { document.querySelector(`#stf button[data-k="${el.dataset.k}"]`).click(); });
+}
+const COLS = [['n','종목','l'],['s','섹터','l'],['m','시장','l'],['cap','시총(억)'],['px','종가'],['d1','1일%'],['d20','20일%'],['st','상태'],['pb','%B'],['run','연속'],['su','최근 돌파'],
+              ['bw','밴드폭%'],['bwp','폭 백분위'],['dm','중심선 대비%'],['sl','20일선 기울기(5일)%']];
+function render() {
+  const B = base(); cards(B);
+  LIST = B.filter(pass);
+  const k = sortK;
+  LIST.sort((a,b) => { let x = a[k], y = b[k]; if (k==='su') { x = x<0?null:-x; y = y<0?null:-y; }
+    if (x==null && y==null) return 0; if (x==null) return 1; if (y==null) return -1;
+    return (typeof x === 'string' ? x.localeCompare(y,'ko') : x - y) * sortDir; });
+  $('cnt').textContent = `${LIST.length.toLocaleString()}종목 (기준일 ${D.asof}) · 열 이름을 누르면 정렬`;
+  const head = '<tr>' + COLS.map(([k,l]) => `<th data-k="${k}" class="${k===sortK?'sorted':''}">${l}${k===sortK?(sortDir<0?' ▼':' ▲'):''}</th>`).join('') + '</tr>';
+  const body = LIST.slice(0, shown).map((r,i) => {
+    const t = ST[r.st];
+    const pbx = Math.max(0, Math.min(100, (r.pb + 20) / 140 * 100));   // -20~120을 막대에
+    return `<tr class="st" data-i="${i}"><td>${r.n} <span class="sub">${r.c}</span></td><td>${r.s}${r.u?'':' <span class="sub">·N</span>'}</td><td>${r.m==='P'?'코스피':'코스닥'}</td>
+      <td>${r.cap==null?'-':r.cap.toLocaleString()}</td><td>${r.px==null?'-':r.px.toLocaleString()}</td><td>${pc(r.d1,2)}</td><td>${pc(r.d20)}</td>
+      <td><span class="tag ${t[1]}">${t[0]}</span>${r.sqb?'<span class="tag sq">스퀴즈 후</span>':''}</td>
+      <td>${fmt(r.pb)}<span class="bar"><b style="left:${20/140*100}%;right:${20/140*100}%"></b><i style="left:calc(${pbx}% - 1px)"></i></span></td>
+      <td>${r.run||'<span class="sub">-</span>'}</td><td>${r.su<0?'<span class="sub">-</span>':r.su===0?'오늘':r.su+'일 전'}</td>
+      <td>${fmt(r.bw)}</td><td>${r.bwp==null?'-':r.bwp}${r.bwp!=null&&r.bwp<=D.sq?' <span class="tag sq">수축</span>':''}</td><td>${pc(r.dm)}</td><td>${pc(r.sl,2)}</td></tr>`;
+  }).join('');
+  $('tbl').innerHTML = head + body;
+  $('more').innerHTML = LIST.length > shown ? `<button>${(LIST.length - shown).toLocaleString()}종목 더 보기</button>` : '';
+  if (LIST.length > shown) $('more').firstChild.onclick = () => { shown += 500; render(); };
+  document.querySelectorAll('#tbl th').forEach(th => th.onclick = () => { const k = th.dataset.k; if (k===sortK) sortDir = -sortDir; else { sortK = k; sortDir = ['n','s','m'].includes(k) ? 1 : -1; } render(); });
+  document.querySelectorAll('#tbl tr.st').forEach(tr => tr.onclick = () => openAt(+tr.dataset.i));
+}
+['q','mkt','cap','sec'].forEach(id => $(id).addEventListener('input', () => { shown = 300; render(); }));
+
+// ---- 상세 차트 ----
+const PERIODS = [['3달',63],['6달',126],['1년',250],['2년',9999]];
+let per = 126, CUR = null, idx = -1, charts = [];
+PERIODS.forEach(([l,n]) => { const b = document.createElement('button'); b.textContent = l; b.dataset.n = n; if (n===per) b.className = 'active';
+  b.onclick = () => { per = n; document.querySelectorAll('#per button').forEach(x=>x.classList.toggle('active', +x.dataset.n===n)); draw(); }; $('per').appendChild(b); });
+$('pn').onchange = $('pk').onchange = () => draw();
+const cache = {};
+function load(code) {
+  if (cache[code]) return Promise.resolve(cache[code]);
+  return fetch(`bollinger_stock_data/${code}.json?t=${D.asof}`).then(r => r.json()).then(d => (cache[code] = d));
+}
+function openAt(i) {
+  if (i < 0 || i >= LIST.length) return;
+  idx = i; const r = LIST[i];
+  load(r.c).then(d => { CUR = {r, d}; draw(); $('overlay').classList.add('open'); history.replaceState(null, '', '#' + r.c); });
+}
+function openCode(code) {
+  let i = LIST.findIndex(r => r.c === code);
+  if (i < 0) { const r = D.rows.find(x => x.c === code); if (!r) return; LIST = [r].concat(LIST); i = 0; }
+  openAt(i);
+}
+function closeP() { $('overlay').classList.remove('open'); history.replaceState(null, '', location.pathname + location.search); }
+$('cls').onclick = closeP; $('prev').onclick = () => openAt(idx - 1); $('next').onclick = () => openAt(idx + 1);
+$('overlay').onclick = e => { if (e.target.id === 'overlay') closeP(); };
+document.addEventListener('keydown', e => {
+  if (!$('overlay').classList.contains('open')) return;
+  if (e.key === 'Escape') closeP(); else if (e.key === 'ArrowLeft') openAt(idx - 1); else if (e.key === 'ArrowRight') openAt(idx + 1);
+});
+
+function bands(c, n, k) {
+  const L = c.length, mid = Array(L).fill(null), up = Array(L).fill(null), lo = Array(L).fill(null);
+  for (let i = n - 1; i < L; i++) {
+    let s = 0, s2 = 0, ok = true;
+    for (let j = i - n + 1; j <= i; j++) { const v = c[j]; if (v == null) { ok = false; break; } s += v; s2 += v * v; }
+    if (!ok) continue;
+    const m = s / n, sd = Math.sqrt(Math.max(0, s2 / n - m * m));
+    mid[i] = m; up[i] = m + k * sd; lo[i] = m - k * sd;
+  }
+  return {mid, up, lo};
+}
+function draw() {
+  if (!CUR) return;
+  const {r, d} = CUR, n = +$('pn').value, k = +$('pk').value;
+  const c = d.c, b = bands(c, n, k), L = c.length;
+  let s = Math.max(0, L - per); while (s < L && c[s] == null) s++;
+  const lab = D.dates.slice(s), cs = c.slice(s), mid = b.mid.slice(s), up = b.up.slice(s), lo = b.lo.slice(s);
+  const pbv = cs.map((v,i) => (v==null||up[i]==null||up[i]===lo[i]) ? null : (v - lo[i]) / (up[i] - lo[i]) * 100);
+  const bwv = cs.map((v,i) => mid[i]==null ? null : (up[i] - lo[i]) / mid[i] * 100);
+  const ptR = cs.map((v,i) => v!=null && up[i]!=null && v > up[i] ? 3 : v!=null && lo[i]!=null && v < lo[i] ? 3 : 0);
+  const ptC = cs.map((v,i) => v!=null && up[i]!=null && v > up[i] ? '#ff6b6b' : '#74a7ff');
+  const t = ST[r.st];
+  $('pt').innerHTML = `${r.n} <span class="sub" style="font-size:13px">${r.c} · ${r.m==='P'?'코스피':'코스닥'} · ${r.s}</span> <span class="tag ${t[1]}">${t[0]}</span>`;
+  const last = cs.length - 1, pbl = pbv[last], bwl = bwv[last];
+  $('pi').innerHTML = `종가 ${r.px==null?'-':r.px.toLocaleString()} (${r.d1==null?'-':(r.d1>0?'+':'')+r.d1+'%'}) · 시총 ${r.cap==null?'-':r.cap.toLocaleString()+'억'} · `
+    + `${n}일·${k}σ 기준 %B ${pbl==null?'-':pbl.toFixed(1)} · 밴드폭 ${bwl==null?'-':bwl.toFixed(1)}% · 상단 ${up[last]==null?'-':Math.round(up[last]).toLocaleString()} / 중심 ${mid[last]==null?'-':Math.round(mid[last]).toLocaleString()} / 하단 ${lo[last]==null?'-':Math.round(lo[last]).toLocaleString()}`
+    + ` · ${idx+1} / ${LIST.length}`;
+  charts.forEach(ch => ch.destroy()); charts = [];
+  const grid = {color:'#23262e'}, tick = {color:'#9aa0a6', font:{size:11}};
+  const xs = {ticks:{...tick, maxTicksLimit:8, maxRotation:0}, grid};
+  const common = {responsive:true, maintainAspectRatio:false, animation:false, interaction:{mode:'index', intersect:false},
+    plugins:{legend:{display:false}, tooltip:{callbacks:{label: x => `${x.dataset.label}: ${x.parsed.y==null?'-':x.parsed.y.toLocaleString(undefined,{maximumFractionDigits:2})}`}}}};
+  charts.push(new Chart($('c1'), {type:'line', data:{labels:lab, datasets:[
+    {label:'상단', data:up, borderColor:'#4dabf7', borderWidth:1, pointRadius:0, fill:'+1', backgroundColor:'rgba(77,171,247,0.08)'},
+    {label:'하단', data:lo, borderColor:'#4dabf7', borderWidth:1, pointRadius:0, fill:false},
+    {label:'중심선', data:mid, borderColor:'#ffa94d', borderWidth:1, borderDash:[4,3], pointRadius:0, fill:false},
+    {label:'종가', data:cs, borderColor:'#e6e6e6', borderWidth:1.6, pointRadius:ptR, pointBackgroundColor:ptC, pointBorderWidth:0, fill:false}]},
+    options:{...common, scales:{x:xs, y:{ticks:tick, grid}}}}));
+  charts.push(new Chart($('c2'), {type:'line', data:{labels:lab, datasets:[
+    {label:'%B', data:pbv, borderColor:'#e599f7', borderWidth:1.3, pointRadius:0},
+    {label:'100', data:lab.map(()=>100), borderColor:'#ff6b6b66', borderWidth:1, pointRadius:0, borderDash:[3,3]},
+    {label:'0', data:lab.map(()=>0), borderColor:'#74a7ff66', borderWidth:1, pointRadius:0, borderDash:[3,3]}]},
+    options:{...common, plugins:{...common.plugins, title:{display:true, text:'%B (0 = 하단, 100 = 상단)', color:'#9aa0a6', font:{size:11}, align:'start'}}, scales:{x:{...xs, ticks:{...xs.ticks, display:false}}, y:{ticks:tick, grid}}}}));
+  charts.push(new Chart($('c3'), {type:'line', data:{labels:lab, datasets:[
+    {label:'밴드폭%', data:bwv, borderColor:'#69db7c', borderWidth:1.3, pointRadius:0, fill:true, backgroundColor:'rgba(105,219,124,0.08)'}]},
+    options:{...common, plugins:{...common.plugins, title:{display:true, text:'밴드폭 % (낮을수록 수축)', color:'#9aa0a6', font:{size:11}, align:'start'}}, scales:{x:xs, y:{ticks:tick, grid, beginAtZero:true}}}}));
+}
+
+render();
+if (location.hash.length === 7) openCode(location.hash.slice(1));
+</script>
+</body>
+</html>
+"""
+
+if __name__ == "__main__":
+    main()
