@@ -5,7 +5,7 @@
   '기업 밴드 찾기 2 - 갱신용' 시총 변화율로 이어 붙인다(read_recent_prices -> extend_with_mktcap).
 - 수정주가가 아니라서 하루 ±31% 넘게 움직인 날(가격제한폭 30% 밖 = 분할·병합·감자 등)은 그 이전 종가 전부에
   비율을 곱해 이어 붙인다(차트와 밴드가 분할일에 끊기지 않게). 실제 상한가/하한가(30%)는 건드리지 않음.
-- 표(기본 20일·2σ)는 Python이 미리 계산: %B, 상태(상단 돌파/근접/중간/하단 근접/이탈), 돌파·이탈 연속일,
+- 2026-12-04부터 주봉(20주·2σ, 주 마지막 종가, 이번 주 진행 중) - 표는 Python이 미리 계산: %B, 상태(상단 돌파/근접/중간/하단 근접/이탈), 돌파·이탈 연속일,
   밴드폭(%)과 1년 백분위(낮을수록 수축 = 스퀴즈), 스퀴즈 후 상단 돌파, 20일선 기울기, 중심선 대비 이격.
 - 종목을 누르면 docs/bollinger_stock_data/{코드}.json(종가 2년)을 불러와 브라우저에서 기간(N)·σ를 바꿔가며
   가격+밴드 / %B / 밴드폭 차트를 그린다. 날짜 배열은 페이지에 한 번만 둔다.
@@ -39,6 +39,7 @@ KEEP_DAYS = 760          # 달력일 - 약 2년(500거래일)
 N, K = 20, 2.0           # 표 기본값(차트는 브라우저에서 바꿀 수 있음)
 PCT_WIN = 250            # 밴드폭 백분위 기간(1년)
 SQUEEZE = 10             # 밴드폭 1년 백분위 이하 = 스퀴즈
+PCT_WIN_W = 52           # 주봉 밴드폭 백분위 기간(52주)
 SPLIT_MOVE = 0.31
 OHLC_PATH = os.path.join(BASE_DIR, "data", "screening", "cache", "ohlc_daily.pkl")
 OHLC_DAYS = 260          # 봉(시가·고가·저가)은 최근 약 1년만 상세 json에 넣는다(종가는 2년)
@@ -214,13 +215,19 @@ def main(live=None):
                                                           P["dates"], P["live_on"])
     codes = list(wide.columns)
 
-    mid = wide.rolling(N, min_periods=N).mean()
-    sd = wide.rolling(N, min_periods=N).std(ddof=0)
+    # 주봉(2026-12-04 사용자 "볼린저밴드는 일이 아닌 주봉으로"): 주마다 마지막 종가(이번 주는 오늘까지 진행 중),
+    # 20주 이동평균 ± 2σ. 밴드폭 백분위는 52주. 1일%·종가는 일 기준 그대로.
+    wkey = pd.to_datetime(pd.Series(wide.index), format="%Y%m%d").dt.to_period("W").values
+    wk = wide.groupby(wkey).last()
+    wi = pd.factorize(wkey)[0].tolist()                       # 일별 날짜 -> 주 번호(차트에서 주봉 만들기용)
+    wl = pd.Series(dates).groupby(wkey).last().tolist()       # 주 라벨 = 그 주 마지막 거래일
+    mid = wk.rolling(N, min_periods=N).mean()
+    sd = wk.rolling(N, min_periods=N).std(ddof=0)
     up, lo = mid + K * sd, mid - K * sd
-    pb = (wide - lo) / (up - lo)
+    pb = (wk - lo) / (up - lo)
     bw = (up - lo) / mid * 100
-    bwp = bw.rolling(PCT_WIN, min_periods=60).rank(pct=True) * 100
-    above, below = wide > up, wide < lo
+    bwp = bw.rolling(PCT_WIN_W, min_periods=26).rank(pct=True) * 100
+    above, below = wk > up, wk < lo
 
     def run_len(mask):
         # 끝에서부터 연속 True 개수
@@ -235,10 +242,10 @@ def main(live=None):
         return out
 
     ra, rb = run_len(above), run_len(below)
-    # 최근 상단 돌파 후 지난 거래일(20일 안에서만)
-    last20 = above.values[-20:][::-1]
-    since_up = np.where(last20.any(axis=0), last20.argmax(axis=0), -1)
-    sq_recent = (bwp.iloc[-10:] <= SQUEEZE).any().values
+    # 최근 상단 돌파 후 지난 주 수(10주 안에서만), 스퀴즈 후 돌파 = 최근 4주 안에 스퀴즈
+    last10 = above.values[-10:][::-1]
+    since_up = np.where(last10.any(axis=0), last10.argmax(axis=0), -1)
+    sq_recent = (bwp.iloc[-4:] <= SQUEEZE).any().values
     sectors, _ = assign_sectors(meta)
     caps = load_caps(codes)
 
@@ -251,7 +258,8 @@ def main(live=None):
             continue
         state = state_of(p, above[c].iloc[-1], below[c].iloc[-1])
         m = mid[c].values
-        slope = (m[-1] / m[-6] - 1) * 100 if L >= 5 and np.isfinite(m[-6]) else np.nan
+        slope = (m[-1] / m[-5] - 1) * 100 if len(m) > 5 and np.isfinite(m[-5]) else np.nan   # 20주선 4주 기울기
+        xw = wk[c].values
         sec, src = sectors.get(c, ("미분류", ""))
         rows.append({
             "c": c, "n": meta.at[c, "name"], "m": "P" if meta.at[c, "market"] == "KOSPI" else "Q",
@@ -259,6 +267,7 @@ def main(live=None):
             "px": rnd(x[-1]),
             "d1": None if not np.isfinite(x[-2]) else round((x[-1] / x[-2] - 1) * 100, 2),
             "d20": None if L < 20 or not np.isfinite(x[-21]) else round((x[-1] / x[-21] - 1) * 100, 1),
+            "dw": None if len(xw) < 2 or not np.isfinite(xw[-2]) else round((xw[-1] / xw[-2] - 1) * 100, 1),
             "st": state, "pb": round(float(p) * 100, 1),
             "run": int(ra[j] if state == 3 else rb[j] if state == -3 else 0),
             "su": int(since_up[j]),
@@ -293,7 +302,7 @@ def main(live=None):
 
     label = dates[-1] + (f" 장중 잠정 {live['ts']}" if live_on else "")
     out = {"asof": dates[-1], "ver": dates[-1] + (live["ts"].replace(":", "") if live_on else "c"),
-           "live": live_on, "dates": dates, "rows": rows, "n": N, "k": K, "sq": SQUEEZE, "mp": build_mp(wide_raw, live if live_on else None), "pw": DEFAULT_PW_HASH}
+           "live": live_on, "dates": dates, "wi": wi, "wl": wl, "rows": rows, "n": N, "k": K, "sq": SQUEEZE, "mp": build_mp(wide_raw, live if live_on else None), "pw": DEFAULT_PW_HASH}
     html = (TEMPLATE.replace("__UPDATED__", datetime.now().strftime("%Y-%m-%d %H:%M")).replace("__ASOF__", label)
             .replace("__DATA__", json.dumps(out, ensure_ascii=False, separators=(",", ":"))))
     with open(OUT_PATH, "w", encoding="utf-8") as fh:
@@ -370,7 +379,7 @@ TEMPLATE = r"""<!doctype html>
 <body>
 <a class="back" href="index.html">&larr; 홈</a>
 <h1>종목 볼린저 밴드</h1>
-<div class="updated">기준일 __ASOF__ · 갱신 __UPDATED__ · 표는 20일·2σ, 차트는 기간·σ를 바꿀 수 있음</div>
+<div class="updated">기준일 __ASOF__ · 갱신 __UPDATED__ · <b>주봉</b> 볼린저(20주·2σ), 차트는 기간·σ를 바꿀 수 있음 · MP 지수는 이력이 짧아 일봉 20일</div>
 
 <div class="cards" id="cards"></div>
 
@@ -399,7 +408,8 @@ TEMPLATE = r"""<!doctype html>
   <b>손익비</b>(지금 위치 기준) = 상단까지 남은 상승 여력 ÷ 하단까지 하락폭 = (100 − %B) ÷ %B. 1 미만이면 하단까지 빠질 폭이 상단까지 오를 폭보다 큼(주황), 2 이상은 초록.
   상단 위·하단 아래(밴드 밖)는 계산하지 않음. <b>상단까지·중심선까지·하단까지</b> = 지금 가격에서 그 선까지 몇 %인지(오늘 밴드 기준, 밴드는 매일 움직임).<br>
   봉은 KRX 시가·고가·저가(최근 약 1년), 장중 잠정·그 이전은 전일 종가를 시가로 본 빈 몸통입니다. 자동 추세선은 '추세선 (Finviz식)' 페이지에 따로 있습니다.<br>
-  <b>최근 돌파</b> = 20거래일 안에서 마지막으로 상단을 넘은 날이 며칠 전인지(0 = 오늘).<br>
+  <b>최근 돌파</b> = 10주 안에서 마지막으로 상단을 넘은 주가 몇 주 전인지(0 = 이번 주).<br>
+  <b>주봉 기준</b>(2026-12-04부터): 주마다 마지막 종가로 20주 이동평균 ± 2σ. 이번 주는 진행 중이라 오늘(장중엔 잠정) 가격이 이번 주 종가입니다. 연속·최근 돌파는 주 단위, 폭 백분위는 52주, 스퀴즈 후 돌파는 최근 4주 안 스퀴즈.<br>
   장중(10시·13시)에는 네이버 시세 등락률로 오늘 값을 잠정 반영하고, 확정 종가(다음 날 아침 KRX 또는 밴드 갱신)가 들어오면 자동으로 바뀝니다.<br>
   종가는 수정주가가 아니라서 하루 ±31% 넘게 움직인 날(분할·병합 등)은 그 이전 가격을 비율로 맞춰 이었습니다. 확정 종가가 아직 없는 날은 '기업 밴드 찾기 2 - 갱신용' 시총 변화로 이어 붙인 값입니다.
   종목을 누르면 차트가 열리고, ← → 키(또는 이전/다음 버튼)로 지금 표 순서대로 넘겨 볼 수 있습니다.
@@ -464,11 +474,11 @@ function cards(B) {
                  ['sq','스퀴즈(폭 하위 '+D.sq+'%)', c(r=>r.bwp!=null&&r.bwp<=D.sq)]];
   const above = c(r=>r.pb>=50);
   $('cards').innerHTML = items.map(([k,l,v]) => `<div class="card" data-k="${k}">${l}<div class="val">${v.toLocaleString()}</div>${(v/n*100).toFixed(1)}% · 필터 안 ${B.length.toLocaleString()}종목 중</div>`).join('')
-    + `<div class="card" data-k="all">중심선(20일선) 위<div class="val">${(above/n*100).toFixed(1)}%</div>${above.toLocaleString()} / ${B.length.toLocaleString()}종목</div>`;
+    + `<div class="card" data-k="all">중심선(20주선) 위<div class="val">${(above/n*100).toFixed(1)}%</div>${above.toLocaleString()} / ${B.length.toLocaleString()}종목</div>`;
   document.querySelectorAll('#cards .card').forEach(el => el.onclick = () => { document.querySelector(`#stf button[data-k="${el.dataset.k}"]`).click(); });
 }
-const COLS0 = [['n','종목','l'],['s','섹터','l'],['m','시장','l'],['mpw','MP 보유(비중%)'],['cap','시총(억)'],['px','종가'],['d1','1일%'],['d20','20일%'],['st','상태'],['pb','%B'],['run','연속'],['su','최근 돌파'],
-              ['uu','상단까지%'],['md','중심선까지%'],['dl','하단까지%'],['rr','손익비'],['bw','밴드폭%'],['bwp','폭 백분위'],['sl','20일선 기울기(5일)%']];
+const COLS0 = [['n','종목','l'],['s','섹터','l'],['m','시장','l'],['mpw','MP 보유(비중%)'],['cap','시총(억)'],['px','종가'],['d1','1일%'],['dw','1주%'],['d20','20일%'],['st','상태'],['pb','%B'],['run','연속(주)'],['su','최근 돌파'],
+              ['uu','상단까지%'],['md','중심선까지%'],['dl','하단까지%'],['rr','손익비'],['bw','밴드폭%'],['bwp','폭 백분위(52주)'],['sl','20주선 기울기(4주)%']];
 let COLS = COLS0.filter(c => c[0] !== 'mpw');
 function render() {
   COLS = UNLOCK ? COLS0 : COLS0.filter(c => c[0] !== 'mpw');
@@ -485,10 +495,10 @@ function render() {
     const pbx = Math.max(0, Math.min(100, (r.pb + 20) / 140 * 100));   // -20~120을 막대에
     const mpc = UNLOCK ? `<td>${HOLD[r.c] ? HOLD[r.c].map(x => `<span class="mpb">${x.sh} ${x.w.toFixed(1)}</span>`).join('') : '<span class="sub">-</span>'}</td>` : '';
     return `<tr class="st" data-i="${i}"><td>${r.n} <span class="sub">${r.c}</span></td><td>${r.s}${r.u?'':' <span class="sub">·N</span>'}</td><td>${r.m==='P'?'코스피':'코스닥'}</td>
-      ${mpc}<td>${r.cap==null?'-':r.cap.toLocaleString()}</td><td>${r.px==null?'-':r.px.toLocaleString()}</td><td>${pc(r.d1,2)}</td><td>${pc(r.d20)}</td>
+      ${mpc}<td>${r.cap==null?'-':r.cap.toLocaleString()}</td><td>${r.px==null?'-':r.px.toLocaleString()}</td><td>${pc(r.d1,2)}</td><td>${pc(r.dw)}</td><td>${pc(r.d20)}</td>
       <td><span class="tag ${t[1]}">${t[0]}</span>${r.sqb?'<span class="tag sq">스퀴즈 후</span>':''}</td>
       <td>${fmt(r.pb)}<span class="bar"><b style="left:${20/140*100}%;right:${20/140*100}%"></b><i style="left:calc(${pbx}% - 1px)"></i></span></td>
-      <td>${r.run||'<span class="sub">-</span>'}</td><td>${r.su<0?'<span class="sub">-</span>':r.su===0?'오늘':r.su+'일 전'}</td>
+      <td>${r.run||'<span class="sub">-</span>'}</td><td>${r.su<0?'<span class="sub">-</span>':r.su===0?'이번 주':r.su+'주 전'}</td>
       <td>${pc(r.uu)}</td><td>${pc(r.md)}</td><td>${pc(r.dl)}</td><td>${rrTxt(r)}</td>
       <td>${fmt(r.bw)}</td><td>${r.bwp==null?'-':r.bwp}${r.bwp!=null&&r.bwp<=D.sq?' <span class="tag sq">수축</span>':''}</td><td>${pc(r.sl,2)}</td></tr>`;
   }).join('');
@@ -531,7 +541,7 @@ function mpBox() {
       ${miss.length ? `<div class="lst sub">볼린저 데이터 없음: ${miss.map(h => h.n + ' ' + h.w.toFixed(1) + '%').join(', ')}</div>` : ''}
       <button data-ix="${k}">MP 지수 차트</button><button data-tb="${m.id}">보유 종목 표로 보기</button></div>`;
   };
-  $('mpbox').innerHTML = `<h2>MP 연결</h2><div class="desc">MP 지수와 보유 종목의 볼린저 위치(20일·2σ). 지수는 각 MP 페이지의 MP지수, 보유는 최근 종가 기준 비중입니다.
+  $('mpbox').innerHTML = `<h2>MP 연결</h2><div class="desc">보유 종목은 주봉(20주·2σ), MP 지수는 이력이 짧아 일봉(20일·2σ) 볼린저 위치. 지수는 각 MP 페이지의 MP지수, 보유는 최근 종가 기준 비중입니다.
     종목 이름을 누르면 차트, '보유 종목 표로 보기'는 아래 표를 그 MP 종목으로 거릅니다.</div><div class="mpgrid">${D.mp.map(card).join('')}</div>`;
   document.querySelectorAll('#mpbox a[data-c]').forEach(a => a.onclick = () => { $('mpf').value = a.dataset.mp; shown = 300; render(); openCode(a.dataset.c); });
   document.querySelectorAll('#mpbox button[data-ix]').forEach(b => b.onclick = () => openMP(+b.dataset.ix));
@@ -547,8 +557,8 @@ function mpInit() {
 }
 
 // ---- 상세 차트 ----
-const PERIODS = [['3달',63],['6달',126],['1년',250],['2년',9999]];
-let per = 126, CUR = null, idx = -1, charts = [];
+const PERIODS = [['6달',26],['1년',52],['2년',9999]];   // 주 단위(MP 지수 일봉은 x5)
+let per = 52, CUR = null, idx = -1, charts = [];
 PERIODS.forEach(([l,n]) => { const b = document.createElement('button'); b.textContent = l; b.dataset.n = n; if (n===per) b.className = 'active';
   b.onclick = () => { per = n; document.querySelectorAll('#per button').forEach(x=>x.classList.toggle('active', +x.dataset.n===n)); draw(); }; $('per').appendChild(b); });
 $('pn').onchange = $('pk').onchange = () => draw();
@@ -618,27 +628,38 @@ function bands(c, n, k) {
   }
   return {mid, up, lo};
 }
+// 일별 배열 -> 주봉(D.wi = 날짜별 주 번호). 시가는 그 주 첫날 시가(없으면 전일 종가로 근사 = 빈 몸통), 고가·저가는 그 주 최고·최저
+function weekly(d) {
+  const W = D.wl.length, c = Array(W).fill(null), o = Array(W).fill(null), h = Array(W).fill(null), l = Array(W).fill(null), ap = Array(W).fill(false);
+  for (let i = 0; i < d.c.length; i++) { const cc = d.c[i]; if (cc == null) continue; const w = D.wi[i];
+    const has = d.o[i] != null && d.h[i] != null && d.l[i] != null;
+    if (c[w] == null) { o[w] = has ? d.o[i] : (i > 0 && d.c[i - 1] != null ? d.c[i - 1] : cc); ap[w] = !has; h[w] = -Infinity; l[w] = Infinity; }
+    h[w] = Math.max(h[w], has ? d.h[i] : cc, cc, o[w]); l[w] = Math.min(l[w], has ? d.l[i] : cc, cc, o[w]); c[w] = cc; }
+  return {c, o, h, l, ap, wk: true};
+}
 function draw() {
   if (!CUR) return;
-  const {r, d, mp} = CUR, n = +$('pn').value, k = +$('pk').value;
+  const {r, mp} = CUR, n = +$('pn').value, k = +$('pk').value;
+  const d = mp ? CUR.d : weekly(CUR.d), U = mp ? '일' : '주', perN = mp ? per * 5 : per;
   const c = d.c, b = bands(c, n, k), L = c.length;
   // 봉 배열: 시고저가 없는 날(잠정·옛날)은 전일 종가를 시가로 근사(빈 몸통). MP 지수는 종가만.
   const O = Array(L).fill(null), Hh = Array(L).fill(null), Ll = Array(L).fill(null), AP = Array(L).fill(false);
   let end = -1;
   for (let i = 0; i < L; i++) { const cc = c[i]; if (cc == null) continue; end = i;
     if (mp) { O[i] = Hh[i] = Ll[i] = cc; AP[i] = true; continue; }
+    if (d.wk) { O[i] = d.o[i]; Hh[i] = d.h[i]; Ll[i] = d.l[i]; AP[i] = d.ap[i]; continue; }
     let o = d.o ? d.o[i] : null, h = d.h ? d.h[i] : null, l = d.l ? d.l[i] : null;
     if (o == null || h == null || l == null) { o = (i > 0 && c[i - 1] != null) ? c[i - 1] : cc; h = Math.max(o, cc); l = Math.min(o, cc); AP[i] = true; }
     O[i] = o; Hh[i] = Math.max(h, o, cc); Ll[i] = Math.min(l, o, cc); }
   const candle = mode === 'candle' && !mp;
-  let s = Math.max(0, L - per); while (s < L && c[s] == null) s++;
-  const lab = CUR.lab.slice(s), cs = c.slice(s), mid = b.mid.slice(s), up = b.up.slice(s), lo = b.lo.slice(s);
+  let s = Math.max(0, L - perN); while (s < L && c[s] == null) s++;
+  const lab = (mp ? CUR.lab : D.wl).slice(s), cs = c.slice(s), mid = b.mid.slice(s), up = b.up.slice(s), lo = b.lo.slice(s);
   const pbv = cs.map((v,i) => (v==null||up[i]==null||up[i]===lo[i]) ? null : (v - lo[i]) / (up[i] - lo[i]) * 100);
   const bwv = cs.map((v,i) => mid[i]==null ? null : (up[i] - lo[i]) / mid[i] * 100);
   const ptR = cs.map((v,i) => v!=null && up[i]!=null && v > up[i] ? 3 : v!=null && lo[i]!=null && v < lo[i] ? 3 : 0);
   const ptC = cs.map((v,i) => v!=null && up[i]!=null && v > up[i] ? '#ff6b6b' : '#74a7ff');
   const last = cs.length - 1, pbl = pbv[last], bwl = bwv[last];
-  const bandTxt = `${n}일·${k}σ 기준 %B ${pbl==null?'-':pbl.toFixed(1)} · 밴드폭 ${bwl==null?'-':bwl.toFixed(1)}% · 상단 ${up[last]==null?'-':Math.round(up[last]).toLocaleString()} / 중심 ${mid[last]==null?'-':Math.round(mid[last]).toLocaleString()} / 하단 ${lo[last]==null?'-':Math.round(lo[last]).toLocaleString()}`;
+  const bandTxt = `${n}${U}·${k}σ 기준 %B ${pbl==null?'-':pbl.toFixed(1)} · 밴드폭 ${bwl==null?'-':bwl.toFixed(1)}% · 상단 ${up[last]==null?'-':Math.round(up[last]).toLocaleString()} / 중심 ${mid[last]==null?'-':Math.round(mid[last]).toLocaleString()} / 하단 ${lo[last]==null?'-':Math.round(lo[last]).toLocaleString()}`;
   if (mp) {
     $('pt').innerHTML = `${mp.nm} 지수 ${tagOf(mp.st)}`;
     $('pi').innerHTML = `지수 ${cs[last]==null?'-':cs[last].toLocaleString(undefined,{maximumFractionDigits:1})} (${mp.d1==null?'-':(mp.d1>0?'+':'')+mp.d1+'%'})${mp.prov.length ? ' · ' + mp.prov.join(',') + ' 잠정' : ''} · ` + bandTxt

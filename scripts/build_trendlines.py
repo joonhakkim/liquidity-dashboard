@@ -5,7 +5,7 @@ Finviz 차트의 자동 추세선(TA 모드)을 사용자가 준 사진 9장(KO�
 (Finviz는 알고리즘을 공개하지 않음 - 아래는 추정):
 - 최근 WIN(180)봉, 고가·저가 기준 피벗(앞뒤 PIV(4)봉보다 높은 고가 / 낮은 저가, 마지막 2봉까지 허용).
 - 후보선 = 피벗 두 개(간격 8봉 이상, 둘째 점은 최근 120봉 안)를 이은 선 중 두 점 사이 봉이 선을 뚫지 않는 것(허용 0.3%).
-- 점수 = 선 근처(±1.5%)에 닿는 피벗 수 x 1000 + 길이 + 최근성. 최고 1개 + 기울기가 다른 보조선 1개(같은 끝점 부채꼴 또는 이어지는 선).
+- 점수 = 선 근처(±1.5%)에 닿는 피벗 수 x 1000 + 길이 + 최근성. 저항·지지 각각 최고 1개만(2026-12-04 사용자 "최대 2개 선, 하나의 박스").
 - 깨져도 오늘까지 연장(MSFT 지지선 이탈, IONQ 저항 돌파 사례). 기울기가 거의 없으면(180봉 동안 3% 미만) 수평선(NVDA 이중 천장).
 - 같은 가격대(±1.5%)에 3번 이상(5봉 이상 간격, 30봉 이상 걸쳐) 닿은 곳은 따로 가로선(KO 85, MSFT 360).
 - 모양 이름: 저항·지지 대표선 기울기(끝점 기준 하루 %, ±0.03% 밖이면 기울어짐)로 채널/쐐기/삼각형/박스권.
@@ -50,7 +50,7 @@ def pivots(A, s0, end, hi):
     return np.array(out, dtype=int)
 
 
-def fit(P, A, hi, s0, end):
+def fit(P, A, hi, s0, end, C):
     cand = []
     for x in range(len(P)):
         a = P[x]
@@ -69,15 +69,22 @@ def fit(P, A, hi, s0, end):
             k = P[P >= a]
             yk = A[a] + sl * (k - a)
             tc = int((np.abs(A[k] - yk) / yk <= TOL_T).sum())
-            cand.append({"a": int(a), "b": int(b), "y0": float(A[a]), "sl": float(sl), "tc": tc, "hi": hi,
+            # 박스용: 둘째 점 뒤 ~ 3봉 전까지 종가가 선을 2% 넘게 뚫었으면 '깨진 선'(최근 3봉 돌파·이탈은 허용)
+            tp = np.arange(b + 1, end - 2)
+            brk = False
+            if len(tp):
+                cp, yp = C[tp], A[a] + sl * (tp - a)
+                m2 = np.isfinite(cp)
+                brk = bool((cp[m2] > yp[m2] * 1.02).any() if hi else (cp[m2] < yp[m2] * 0.98).any())
+            cand.append({"a": int(a), "b": int(b), "y0": float(A[a]), "sl": float(sl), "tc": tc, "hi": hi, "brk": brk,
                          "sc": tc * 1000 + (b - a) + (b - s0) * 0.5})
     if not cand:
         return []
-    cand.sort(key=lambda c: -c["sc"])
+    # 지금 가격을 감싸는(안 깨진) 선 우선 - 사용자 "하나의 박스"(2026-12-04, SK하이닉스처럼 크게 깨진 지지선이 남던 문제)
+    cand.sort(key=lambda c: (c["brk"], -c["sc"]))
     f = cand[0]
-    sec = next((c for c in cand[1:] if c["tc"] >= 2 and c["a"] != f["a"] and abs(c["sl"] - f["sl"]) > abs(f["sl"]) * 0.35 + 1e-12
-                and (c["b"] == f["b"] or c["a"] >= f["b"] - 5)), None)
-    return [f, sec] if sec else [f]
+    # 2026-12-04 사용자 "최대한 2개의 선만, 하나의 박스를 만드는 거지" -> 저항 1개 + 지지 1개만(보조선은 안 씀)
+    return [f]
 
 
 def yv(ln, t):
@@ -87,7 +94,7 @@ def yv(ln, t):
 def analyze(H, L, C, end):
     s0 = max(0, end - WIN + 1)
     PH, PL = pivots(H, s0, end, True), pivots(L, s0, end, False)
-    lines = fit(PH, H, True, s0, end) + fit(PL, L, False, s0, end)
+    lines = fit(PH, H, True, s0, end, C) + fit(PL, L, False, s0, end, C)
     for ln in lines:
         if abs(ln["sl"] * (end - ln["a"])) / ln["y0"] < FLAT:
             ln["y0"] = (ln["y0"] + ln["y0"] + ln["sl"] * (ln["b"] - ln["a"])) / 2
@@ -273,7 +280,8 @@ TEMPLATE = r"""<!doctype html>
 <div class="note">
   <b>어떻게 긋나</b> · Finviz 차트의 자동 추세선을 사진 9장(KO·AAPL·BE·MSFT·SNSK·IONQ·NVDA 등)으로 보고 추정한 규칙입니다(Finviz 원본 로직은 비공개라 똑같지는 않음).
   최근 180봉에서 앞뒤 4봉보다 높은 고가(낮은 저가)를 고점(저점)으로 잡고, 두 점을 이은 선 중 그 사이 봉이 선을 뚫지 않으면서 <b>가장 많은 고점(저점)에 닿는(±1.5%) 선</b>을 고릅니다.
-  기울기가 다른 보조선을 하나 더 그릴 수 있고(같은 끝점에서 부채꼴), 선은 깨져도 오늘까지 연장합니다. 거의 평평한 선은 회색 수평선(이중 천장·바닥), 같은 가격대에 3번 이상 닿은 곳은 남색 가로선.<br>
+  <b>선은 저항 1개 + 지지 1개만</b> 그려 하나의 박스(채널·쐐기·삼각형)로 봅니다(Finviz는 보조선을 더 긋기도 하지만 사용자 요청으로 2개만). 갱신 때마다 다시 고르고, 지금 가격을 감싸는 선(둘째 점 이후 종가가 2% 넘게 뚫지 않은 선, 최근 3봉 돌파·이탈은 허용)을 우선합니다. 그런 선이 없을 때만 깨진 선을 그립니다.
+  거의 평평한 선은 회색 수평선(이중 천장·바닥). 같은 가격대에 3번 이상 닿은 곳은 차트엔 안 그리고 표의 '가격대까지%'로만 보여줍니다.<br>
   <b>모양</b> = 저항·지지 대표선의 기울기로: 둘 다 오르고 평행 = 상승 채널, 둘 다 오르며 좁혀짐 = 상승 쐐기, 저항 수평 + 지지 상승 = 상승 삼각형, 저항 하락 + 지지 상승 = 대칭 삼각형, 둘 다 수평 = 박스권 등.
   <b>저항선까지·지지선까지</b> = 오늘 그 선 높이가 지금 가격보다 몇 % 위·아래인지(저항선까지가 음수면 이미 위로 돌파, 지지선까지가 양수면 아래로 이탈). <b>닿음</b> = 그 선에 닿은 고점(저점) 수.
   <b>최근 신호</b> = 최근 10봉 안에 종가가 저항선을 위로 뚫은 날 / 지지선을 아래로 뚫은 날이 며칠 전인지(0 = 오늘).<br>
@@ -286,8 +294,7 @@ TEMPLATE = r"""<!doctype html>
     <div class="pbtn"><button id="prev">← 이전</button><button id="next">다음 →</button><button id="cls">닫기</button></div>
   </div>
   <div class="ctl"><div class="seg" id="per"></div><label><input type="checkbox" id="ma" checked> 이동평균 20·50·200</label></div>
-  <div class="legend"><span style="color:#da77f2">━ 저항 추세선</span><span style="color:#3bc9db">━ 지지 추세선</span><span style="color:#adb5bd">━ 수평(같은 높이 고점·저점)</span>
-    <span style="color:#5c7cfa">━ 여러 번 닿은 가격대</span><span style="color:#e599f7">─ 20일</span><span style="color:#ffa94d">─ 50일</span><span style="color:#a9a37a">─ 200일</span></div>
+  <div class="legend"><span style="color:#da77f2">━ 저항 추세선</span><span style="color:#3bc9db">━ 지지 추세선</span><span style="color:#adb5bd">━ 수평(같은 높이 고점·저점)</span><span style="color:#e599f7">─ 20일</span><span style="color:#ffa94d">─ 50일</span><span style="color:#a9a37a">─ 200일</span></div>
   <div class="cw"><canvas id="c1"></canvas></div>
 </div></div>
 
@@ -412,7 +419,6 @@ function draw() {
   const LC = {r:'#da77f2', s:'#3bc9db', f:'#adb5bd'}, LN = {r:'저항 추세선', s:'지지 추세선', f:'수평선'};
   (r.ln || []).forEach(([a, y0, slp, kind, tc]) => ds.push({label: `${LN[kind]}(${tc}번 닿음)`, data: lab.map((_, i) => { const t = s + i; return t >= Math.max(a, r.s0) ? y0 + slp * (t - a) : null; }),
     borderColor: LC[kind], borderWidth: 1.7, pointRadius: 0, fill: false}));
-  if (r.hz != null) ds.push({label: `가격대(${r.hc}번 닿음)`, data: lab.map((_, i) => s + i >= r.s0 ? r.hz : null), borderColor: '#5c7cfa', borderWidth: 1, pointRadius: 0, fill: false});
   if ($('ma').checked) [[20,'#e599f7'],[50,'#ffa94d'],[200,'#a9a37a']].forEach(([n, col]) => ds.push({label: n + '일선', data: sl(sma(c, n)), borderColor: col, borderWidth: 1, pointRadius: 0, fill: false}));
   const cs = sl(c), os_ = sl(O), hs = sl(H), ls = sl(Lo), aps = sl(AP);
   ds.push({label:'종가', data: cs, borderColor: 'transparent', pointRadius: 0, fill: false},
