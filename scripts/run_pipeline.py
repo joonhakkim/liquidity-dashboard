@@ -44,6 +44,7 @@ CORE_STEPS = [
     ("fetch_markets.py", "네이버 금융(원/달러 환율, 금, 은, 엔/달러) 수집"),
     ("fetch_adr.py", "코스피/코스닥 등락비율(ADR) 계산용 상승/하락 종목수 수집(KRX Open API)"),
     ("fetch_bollinger_prices.py", "볼린저밴드 돌파종목수용 전종목 종가 수집(KRX Open API, 최초 1회만 오래 걸림)"),
+    ("fetch_ohlc_prices.py", "전종목 일별 봉(시가·고가·저가) 수집(KRX Open API, 종목 볼린저 페이지 봉 차트·추세선용, 2026-12-04 추가)"),
     ("build_bollinger_breakout.py", "볼린저밴드 상단 돌파 종목수 트래커 페이지 빌드"),
     ("build_bollinger_stocks.py", "종목 볼린저 밴드 페이지 빌드(전종목 20일·2σ 상태표 + 종목별 차트 json, 2026-12-04 추가)"),
     ("fetch_gdx.py", "금광기업 ETF(GDX) 수집(Yahoo Finance, 유동성 선행성 검증됨)"),
@@ -110,6 +111,7 @@ SLOW_STEPS = [
 CATCHUP_STEPS = [
     ("fetch_adr.py", "[재시도] 코스피/코스닥 ADR (KRX 발표 지연 대비)"),
     ("fetch_bollinger_prices.py", "[재시도] 볼린저밴드 돌파종목수용 종가 (KRX 발표 지연 대비)"),
+    ("fetch_ohlc_prices.py", "[재시도] 전종목 일별 봉(KRX 발표 지연 대비)"),
     ("fetch_krx.py", "[재시도] 코스피 시가총액·거래대금(KRX 종목별 합산 - 07:30엔 전일분이 아직 없을 때가 많음, 2026-10-13 추가)"),
     ("build_tv_signal.py", "[재시도] 거래대금 신호 재빌드"),
     ("build_bollinger_breakout.py", "[재시도] 볼린저밴드 돌파 종목수 트래커 재빌드"),

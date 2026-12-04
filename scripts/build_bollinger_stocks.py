@@ -40,6 +40,8 @@ N, K = 20, 2.0           # 표 기본값(차트는 브라우저에서 바꿀 수
 PCT_WIN = 250            # 밴드폭 백분위 기간(1년)
 SQUEEZE = 10             # 밴드폭 1년 백분위 이하 = 스퀴즈
 SPLIT_MOVE = 0.31
+OHLC_PATH = os.path.join(BASE_DIR, "data", "screening", "cache", "ohlc_daily.pkl")
+OHLC_DAYS = 260          # 봉(시가·고가·저가)은 최근 약 1년만 상세 json에 넣는다(종가는 2년)
 MP_SHORT = {"troy_mp": "트로이", "shield_mp": "쉴드", "mingu_mp": "민구"}   # 롱숏MP는 빼달라고 함(2026-12-04)
 
 
@@ -129,7 +131,26 @@ def adjust_splits(wide):
     f = r.where(bad, 1.0).fillna(1.0)
     # t일 이전(=t-1까지) 가격에 r_t를 곱한다 -> 뒤쪽 누적곱을 한 칸 당겨서
     fac = f.iloc[::-1].cumprod().iloc[::-1].shift(-1).fillna(1.0)
-    return wide * fac, int(bad.values.sum())
+    return wide * fac, int(bad.values.sum()), fac
+
+
+def load_ohlc(index, columns, fac):
+    """fetch_ohlc_prices.py가 쌓은 KRX 봉(시가·고가·저가)을 종가 표와 같은 모양으로, 같은 분할 보정을 곱해서. 없으면 None."""
+    if not os.path.exists(OHLC_PATH):
+        print("경고: 봉 데이터 없음 - 종가 선 차트만")
+        return None
+    try:
+        o = pd.read_pickle(OHLC_PATH)
+    except Exception as e:  # noqa: BLE001
+        print(f"경고: 봉 데이터를 못 읽음({type(e).__name__}) - 종가 선 차트만")
+        return None
+    o = o[o["date"] >= index[max(0, len(index) - OHLC_DAYS)]]
+    out = {}
+    for k in ("o", "h", "l"):
+        w = o.pivot_table(index="date", columns="code", values=k, aggfunc="last").reindex(index=index, columns=columns)
+        w = w.where(w > 0)
+        out[k] = w * fac
+    return out
 
 
 def load_caps(codes):
@@ -181,7 +202,7 @@ def main(live=None):
     wide = wide.loc[:, wide.iloc[-1].notna() & (wide.notna().sum() >= N)]
     meta = meta.loc[wide.columns]
     wide_raw = wide.copy()
-    wide, n_split = adjust_splits(wide)
+    wide, n_split, fac = adjust_splits(wide)
     codes = list(wide.columns)
     dates = [datetime.strptime(d, "%Y%m%d").strftime("%Y-%m-%d") for d in wide.index]
 
@@ -243,20 +264,28 @@ def main(live=None):
             "sl": None if not np.isfinite(slope) else round(slope, 2),
         })
 
-    os.makedirs(DETAIL_DIR, exist_ok=True)
-    keep = set()
-    for c in codes:
-        fn = f"{c}.json"
-        keep.add(fn)
-        with open(os.path.join(DETAIL_DIR, fn), "w", encoding="utf-8") as fh:
-            json.dump({"c": [rnd(v) for v in wide[c].values]}, fh, separators=(",", ":"))
-    for fn in os.listdir(DETAIL_DIR):
-        if fn.endswith(".json") and fn not in keep:
-            os.remove(os.path.join(DETAIL_DIR, fn))
+    # 상세 json은 확정 빌드에서만 쓴다 - 장중 잠정(10시·13시)은 html의 오늘 종가(px)를 브라우저가 json 끝에 붙인다
+    # (2,500개 파일을 하루 세 번씩 다시 커밋하지 않으려고). json의 "d" = 그 파일의 마지막 날짜.
+    if not live_on:
+        ohlc = load_ohlc(wide.index, wide.columns, fac)
+        os.makedirs(DETAIL_DIR, exist_ok=True)
+        keep = set()
+        for c in codes:
+            fn = f"{c}.json"
+            keep.add(fn)
+            rec = {"d": dates[-1], "c": [rnd(v) for v in wide[c].values]}
+            if ohlc is not None:
+                for k in ("o", "h", "l"):
+                    rec[k] = [rnd(v) for v in ohlc[k][c].values[-OHLC_DAYS:]]
+            with open(os.path.join(DETAIL_DIR, fn), "w", encoding="utf-8") as fh:
+                json.dump(rec, fh, separators=(",", ":"))
+        for fn in os.listdir(DETAIL_DIR):
+            if fn.endswith(".json") and fn not in keep:
+                os.remove(os.path.join(DETAIL_DIR, fn))
 
     label = dates[-1] + (f" 장중 잠정 {live['ts']}" if live_on else "")
     out = {"asof": dates[-1], "ver": dates[-1] + (live["ts"].replace(":", "") if live_on else "c"),
-           "dates": dates, "rows": rows, "n": N, "k": K, "sq": SQUEEZE, "mp": build_mp(wide_raw, live if live_on else None), "pw": DEFAULT_PW_HASH}
+           "live": live_on, "dates": dates, "rows": rows, "n": N, "k": K, "sq": SQUEEZE, "mp": build_mp(wide_raw, live if live_on else None), "pw": DEFAULT_PW_HASH}
     html = (TEMPLATE.replace("__UPDATED__", datetime.now().strftime("%Y-%m-%d %H:%M")).replace("__ASOF__", label)
             .replace("__DATA__", json.dumps(out, ensure_ascii=False, separators=(",", ":"))))
     with open(OUT_PATH, "w", encoding="utf-8") as fh:
@@ -361,6 +390,9 @@ TEMPLATE = r"""<!doctype html>
   <b>상태</b> = %B 기준 7단계: 상단 돌파(100 초과) · 상단 근접(80~100) · 중간 위(60~80) · 중앙 근접(40~60) · 중간 아래(20~40) · 하단 근접(0~20) · 하단 이탈(0 미만).
   <b>손익비</b>(지금 위치 기준) = 상단까지 남은 상승 여력 ÷ 하단까지 하락폭 = (100 − %B) ÷ %B. 1 미만이면 하단까지 빠질 폭이 상단까지 오를 폭보다 큼(주황), 2 이상은 초록.
   상단 위·하단 아래(밴드 밖)는 계산하지 않음. <b>상단까지·중심선까지·하단까지</b> = 지금 가격에서 그 선까지 몇 %인지(오늘 밴드 기준, 밴드는 매일 움직임).<br>
+  <b>추세선</b>(종목 차트) = Finviz 차트의 자동 추세선을 사진으로 보고 추정해 만든 규칙(Finviz 원본 로직은 비공개): 최근 180봉의 고점·저점(앞뒤 4봉 기준)을 이은 선 중
+  두 점 사이를 뚫지 않고 가장 많은 고점(저점)에 닿는 선을 고르고, 깨져도 오늘까지 연장합니다. 거의 평평하면 수평선, 같은 가격대에 3번 이상 닿은 곳은 따로 가로선.
+  봉은 KRX 시가·고가·저가(최근 약 1년), 장중 잠정·그 이전은 전일 종가를 시가로 본 빈 몸통입니다.<br>
   <b>최근 돌파</b> = 20거래일 안에서 마지막으로 상단을 넘은 날이 며칠 전인지(0 = 오늘).<br>
   장중(10시·13시)에는 네이버 시세 등락률로 오늘 값을 잠정 반영하고, 확정 종가(다음 날 아침 KRX 또는 밴드 갱신)가 들어오면 자동으로 바뀝니다.<br>
   종가는 수정주가가 아니라서 하루 ±31% 넘게 움직인 날(분할·병합 등)은 그 이전 가격을 비율로 맞춰 이었습니다. 확정 종가가 아직 없는 날은 '기업 밴드 찾기 2 - 갱신용' 시총 변화로 이어 붙인 값입니다.
@@ -376,8 +408,12 @@ TEMPLATE = r"""<!doctype html>
     <div class="seg" id="per"></div>
     <span>기간</span><select id="pn"><option>10</option><option selected>20</option><option>40</option><option>60</option></select>
     <span>σ</span><select id="pk"><option>1.5</option><option selected>2</option><option>2.5</option><option>3</option></select>
+    <div class="seg" id="mode"><button data-m="candle" class="active">봉</button><button data-m="line">선</button></div>
+    <label><input type="checkbox" id="tl" checked> 추세선</label>
   </div>
-  <div class="legend"><span style="color:#e6e6e6">━ 종가</span><span style="color:#ffa94d">┅ 중심선</span><span style="color:#4dabf7">━ 상단·하단</span><span style="color:#ff6b6b">● 상단 돌파</span><span style="color:#74a7ff">● 하단 이탈</span></div>
+  <div class="legend"><span style="color:#ffa94d">┅ 중심선</span><span style="color:#748ffc">━ 볼린저 상단·하단</span><span style="color:#ff6b6b">● 상단 돌파</span><span style="color:#74a7ff">● 하단 이탈</span>
+    <span style="color:#da77f2">━ 저항 추세선</span><span style="color:#3bc9db">━ 지지 추세선</span><span style="color:#adb5bd">━ 수평(같은 높이 고점·저점)</span><span style="color:#5c7cfa">━ 여러 번 닿은 가격대</span></div>
+  <div class="info" id="tli"></div>
   <div class="cw"><canvas id="c1"></canvas></div>
   <div class="cw s"><canvas id="c2"></canvas></div>
   <div class="cw s"><canvas id="c3"></canvas></div>
@@ -512,16 +548,100 @@ const PERIODS = [['3달',63],['6달',126],['1년',250],['2년',9999]];
 let per = 126, CUR = null, idx = -1, charts = [];
 PERIODS.forEach(([l,n]) => { const b = document.createElement('button'); b.textContent = l; b.dataset.n = n; if (n===per) b.className = 'active';
   b.onclick = () => { per = n; document.querySelectorAll('#per button').forEach(x=>x.classList.toggle('active', +x.dataset.n===n)); draw(); }; $('per').appendChild(b); });
-$('pn').onchange = $('pk').onchange = () => draw();
+$('pn').onchange = $('pk').onchange = $('tl').onchange = () => draw();
+let mode = 'candle';
+document.querySelectorAll('#mode button').forEach(b => b.onclick = () => { mode = b.dataset.m; document.querySelectorAll('#mode button').forEach(x => x.classList.toggle('active', x === b)); draw(); });
+
+// 봉 그리기(Chart.js 기본엔 봉이 없어서 플러그인으로 직접) - 한국식: 상승 빨강, 하락 파랑, 시고저 없는 날(잠정)은 빈 몸통
+Chart.register({id: 'candles', beforeDatasetsDraw(ch) {
+  const K = ch.$candles; if (!K) return;
+  const xs = ch.scales.x, ys = ch.scales.y, ctx = ch.ctx, n = K.c.length, w = Math.max(1, Math.min(9, xs.width / n * 0.65));
+  ctx.save(); ctx.beginPath(); ctx.rect(ch.chartArea.left, ch.chartArea.top, ch.chartArea.width, ch.chartArea.height); ctx.clip();
+  for (let i = 0; i < n; i++) {
+    const c = K.c[i]; if (c == null) continue;
+    const o = K.o[i], h = K.h[i], l = K.l[i], x = xs.getPixelForValue(i), col = c >= o ? '#ff6b6b' : '#4dabf7';
+    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, ys.getPixelForValue(h)); ctx.lineTo(x, ys.getPixelForValue(l)); ctx.stroke();
+    const y1 = ys.getPixelForValue(Math.max(o, c)), y2 = ys.getPixelForValue(Math.min(o, c)), hh = Math.max(1, y2 - y1);
+    if (K.ap[i]) ctx.strokeRect(x - w / 2, y1, w, hh); else ctx.fillRect(x - w / 2, y1, w, hh);
+  }
+  ctx.restore();
+}});
+
+// Finviz식 자동 추세선(2026-12-04, 사진 9장으로 추정한 규칙 - Finviz는 알고리즘 비공개):
+// 최근 180봉에서 앞뒤 4봉 피벗(고가·저가) -> 두 피벗을 이은 선 중 두 점 사이 봉이 선을 뚫지 않는 것 -> 선 근처(±1.5%)에
+// 닿는 피벗 수가 많은 선(같으면 길고 최근) 1개 + 기울기가 다른 보조선 1개(같은 끝점 부채꼴 등). 깨져도 오늘까지 연장.
+// 거의 평평한 선은 수평선, 같은 가격대에 3번 이상 닿은 곳은 따로 가로선.
+function trend(H, Lw, end) {
+  const WIN = 180, N = 4, s0 = Math.max(0, end - WIN + 1);
+  const piv = (A, hi) => { const out = [];
+    for (let i = s0; i <= end; i++) { const v = A[i]; if (v == null) continue; const r = Math.min(N, end - i); if (r < 2) continue; let ok = true;
+      for (let j = Math.max(s0, i - N); j <= i + r && ok; j++) { if (j === i || A[j] == null) continue;
+        if (hi ? (A[j] > v || (j < i && A[j] === v)) : (A[j] < v || (j < i && A[j] === v))) ok = false; }
+      if (ok) out.push(i); }
+    return out; };
+  const PH = piv(H, true), PL = piv(Lw, false);
+  const fit = (P, A, hi) => { const cand = [];
+    for (let x = 0; x < P.length; x++) for (let z = x + 1; z < P.length; z++) {
+      const a = P[x], b = P[z]; if (b - a < 8 || b < end - 120) continue;
+      const sl = (A[b] - A[a]) / (b - a), y = t => A[a] + sl * (t - a); if (y(end) <= 0) continue;
+      let ok = true;
+      for (let t = a + 1; t < b && ok; t++) { if (A[t] == null) continue; if (hi ? A[t] > y(t) * 1.003 : A[t] < y(t) * 0.997) ok = false; }
+      if (!ok) continue;
+      let tc = 0; for (const k of P) if (k >= a && Math.abs(A[k] - y(k)) / y(k) <= 0.015) tc++;
+      cand.push({a, b, y0: A[a], sl, tc, hi, sc: tc * 1000 + (b - a) + (b - s0) * 0.5});
+    }
+    cand.sort((p, q) => q.sc - p.sc);
+    const f = cand[0]; if (!f) return [];
+    const sec = cand.find(c => c !== f && c.tc >= 2 && c.a !== f.a && Math.abs(c.sl - f.sl) > Math.abs(f.sl) * 0.35 + 1e-9 && (c.b === f.b || c.a >= f.b - 5));
+    return sec ? [f, sec] : [f]; };
+  const lines = fit(PH, H, true).concat(fit(PL, Lw, false));
+  lines.forEach(ln => { const span = Math.abs(ln.sl * (end - ln.a)) / ln.y0;
+    if (span < 0.03) { ln.flat = true; ln.y0 = (ln.y0 + (ln.y0 + ln.sl * (ln.b - ln.a))) / 2; ln.sl = 0; } });
+  // 여러 번 닿은 가격대
+  const all = PH.map(i => [i, H[i]]).concat(PL.map(i => [i, Lw[i]])); let hz = null; const cur = H[end];
+  for (const [, p] of all) {
+    const near = all.filter(([, q]) => Math.abs(q - p) / p <= 0.015), ix = near.map(x => x[0]).sort((a, b) => a - b);
+    let cnt = 0, lastI = -99; for (const j of ix) if (j - lastI >= 5) { cnt++; lastI = j; }
+    if (cnt >= 3 && ix[ix.length - 1] - ix[0] >= 30) { const lvl = near.reduce((a, x) => a + x[1], 0) / near.length, sc = cnt * 1000 - Math.abs(lvl - cur) / cur * 100;
+      if (!hz || sc > hz.sc) hz = {lvl, sc, cnt}; }
+  }
+  // 모양 이름(저항·지지 대표선 기울기, 끝점 기준 하루 %)
+  const yv = (ln, t) => ln.y0 + ln.sl * (t - ln.a), rel = ln => ln ? ln.sl / yv(ln, end) * 100 : null;
+  const R = lines.find(l => l.hi), S = lines.find(l => !l.hi), rr = rel(R), ss = rel(S), F = 0.03;
+  let pat = '';
+  if (R && S) {
+    const ru = rr > F, rd = rr < -F, su = ss > F, sd = ss < -F;
+    if (ru && su) pat = (rr < ss * 0.6) ? '상승 쐐기(위아래가 좁혀짐)' : (rr > ss * 1.6 ? '상승 확장' : '상승 채널');
+    else if (rd && sd) pat = (ss < rr * 1.6 && ss > rr * 0.6) ? '하락 채널' : (rr < ss ? '하락 쐐기(위아래가 좁혀짐)' : '하락 확장');
+    else if (!ru && !rd && su) pat = '상승 삼각형(저항 수평 + 지지 상승)';
+    else if (rd && !su && !sd) pat = '하락 삼각형(저항 하락 + 지지 수평)';
+    else if (rd && su) pat = '대칭 삼각형(수렴)';
+    else if (!ru && !rd && !su && !sd) pat = '박스권(수평 채널)';
+    else if (ru && sd) pat = '확장(위아래가 벌어짐)';
+  }
+  const st = [];
+  if (R && H[end] != null && Lw[end] != null) { const y = yv(R, end); if (cur > y * 1.0) st.push(`저항선(${Math.round(y).toLocaleString()}) 위로 돌파`); else st.push(`저항선까지 +${((y / cur - 1) * 100).toFixed(1)}%`); }
+  if (S) { const y = yv(S, end); if (cur < y) st.push(`지지선(${Math.round(y).toLocaleString()}) 아래로 이탈`); else st.push(`지지선까지 ${((y / cur - 1) * 100).toFixed(1)}%`); }
+  return {lines, hz, s0, pat, st, yv};
+}
 const cache = {};
-function load(code) {
+function load(r) {
+  const code = r.c;
   if (cache[code]) return Promise.resolve(cache[code]);
-  return fetch(`bollinger_stock_data/${code}.json?t=${D.ver}`).then(r => r.json()).then(d => (cache[code] = d));
+  return fetch(`bollinger_stock_data/${code}.json?t=${D.ver}`).then(x => x.json()).then(j => {
+    // json은 확정 빌드 기준(j.d = 마지막 날) - 페이지 날짜에 맞춰 끝을 정렬하고, 장중 잠정이면 오늘 종가(px)를 붙인다
+    const L = D.dates.length, e0 = j.d ? D.dates.indexOf(j.d) : L - 1, E = e0 < 0 ? L - 1 : e0;
+    const put = src => { const a = Array(L).fill(null); if (src) src.forEach((v, i) => { const t = E - src.length + 1 + i; if (t >= 0) a[t] = v; }); return a; };
+    const d = {c: put(j.c), o: put(j.o), h: put(j.h), l: put(j.l), ohlc: !!j.h};
+    if (E < L - 1 && D.live && r.px != null) d.c[L - 1] = r.px;
+    return (cache[code] = d);
+  });
 }
 function openAt(i) {
   if (i < 0 || i >= LIST.length) return;
   idx = i; const r = LIST[i];
-  load(r.c).then(d => { CUR = {r, d, lab: D.dates}; draw(); $('overlay').classList.add('open'); history.replaceState(null, '', '#' + r.c); });
+  load(r).then(d => { CUR = {r, d, lab: D.dates}; draw(); $('overlay').classList.add('open'); history.replaceState(null, '', '#' + r.c); });
 }
 function openMP(k) {
   if (k < 0 || k >= D.mp.length) return;
@@ -556,6 +676,16 @@ function draw() {
   if (!CUR) return;
   const {r, d, mp} = CUR, n = +$('pn').value, k = +$('pk').value;
   const c = d.c, b = bands(c, n, k), L = c.length;
+  // 봉 배열: 시고저가 없는 날(잠정·옛날)은 전일 종가를 시가로 근사(빈 몸통). MP 지수는 종가만.
+  const O = Array(L).fill(null), Hh = Array(L).fill(null), Ll = Array(L).fill(null), AP = Array(L).fill(false);
+  let end = -1;
+  for (let i = 0; i < L; i++) { const cc = c[i]; if (cc == null) continue; end = i;
+    if (mp) { O[i] = Hh[i] = Ll[i] = cc; AP[i] = true; continue; }
+    let o = d.o ? d.o[i] : null, h = d.h ? d.h[i] : null, l = d.l ? d.l[i] : null;
+    if (o == null || h == null || l == null) { o = (i > 0 && c[i - 1] != null) ? c[i - 1] : cc; h = Math.max(o, cc); l = Math.min(o, cc); AP[i] = true; }
+    O[i] = o; Hh[i] = Math.max(h, o, cc); Ll[i] = Math.min(l, o, cc); }
+  const TR = $('tl').checked && end > 30 ? trend(Hh, Ll, end) : null;
+  const candle = mode === 'candle' && !mp;
   let s = Math.max(0, L - per); while (s < L && c[s] == null) s++;
   const lab = CUR.lab.slice(s), cs = c.slice(s), mid = b.mid.slice(s), up = b.up.slice(s), lo = b.lo.slice(s);
   const pbv = cs.map((v,i) => (v==null||up[i]==null||up[i]===lo[i]) ? null : (v - lo[i]) / (up[i] - lo[i]) * 100);
@@ -581,12 +711,30 @@ function draw() {
   const xs = {ticks:{...tick, maxTicksLimit:8, maxRotation:0}, grid};
   const common = {responsive:true, maintainAspectRatio:false, animation:false, interaction:{mode:'index', intersect:false},
     plugins:{legend:{display:false}, tooltip:{callbacks:{label: x => `${x.dataset.label}: ${x.parsed.y==null?'-':x.parsed.y.toLocaleString(undefined,{maximumFractionDigits:2})}`}}}};
-  charts.push(new Chart($('c1'), {type:'line', data:{labels:lab, datasets:[
-    {label:'상단', data:up, borderColor:'#4dabf7', borderWidth:1, pointRadius:0, fill:'+1', backgroundColor:'rgba(77,171,247,0.08)'},
-    {label:'하단', data:lo, borderColor:'#4dabf7', borderWidth:1, pointRadius:0, fill:false},
+  const tds = [];
+  if (TR) {
+    TR.lines.forEach(ln => tds.push({label: ln.flat ? '수평선' : (ln.hi ? '저항 추세선' : '지지 추세선'),
+      data: lab.map((_, i) => { const t = s + i; return t >= Math.max(ln.a, TR.s0) ? TR.yv(ln, t) : null; }),
+      borderColor: ln.flat ? '#adb5bd' : (ln.hi ? '#da77f2' : '#3bc9db'), borderWidth: 1.6, pointRadius: 0, fill: false, spanGaps: false}));
+    if (TR.hz) tds.push({label: '여러 번 닿은 가격대', data: lab.map((_, i) => s + i >= TR.s0 ? TR.hz.lvl : null), borderColor: '#5c7cfa', borderWidth: 1, pointRadius: 0, fill: false});
+    $('tli').innerHTML = (TR.pat ? `<b style="color:#ffd43b">${TR.pat}</b> · ` : '') + TR.st.join(' · ')
+      + (TR.hz ? ` · 가격대 ${Math.round(TR.hz.lvl).toLocaleString()} (${TR.hz.cnt}번 닿음)` : '')
+      + ` <span class="sub">· 최근 ${Math.min(180, end + 1)}봉 고가·저가 기준 자동 추세선(Finviz 방식 추정)${d.ohlc || mp ? '' : ' · 이 종목은 시고저가 없어 종가로 근사'}</span>`;
+  } else $('tli').innerHTML = '';
+  const os_ = O.slice(s), hs = Hh.slice(s), ls = Ll.slice(s), aps = AP.slice(s);
+  const c1 = new Chart($('c1'), {type:'line', data:{labels:lab, datasets:[
+    {label:'상단', data:up, borderColor:'#748ffc', borderWidth:1, pointRadius:0, fill:'+1', backgroundColor:'rgba(116,143,252,0.07)'},
+    {label:'하단', data:lo, borderColor:'#748ffc', borderWidth:1, pointRadius:0, fill:false},
     {label:'중심선', data:mid, borderColor:'#ffa94d', borderWidth:1, borderDash:[4,3], pointRadius:0, fill:false},
-    {label:'종가', data:cs, borderColor:'#e6e6e6', borderWidth:1.6, pointRadius:ptR, pointBackgroundColor:ptC, pointBorderWidth:0, fill:false}]},
-    options:{...common, scales:{x:xs, y:{ticks:tick, grid}}}}));
+    {label: mp ? '지수' : '종가', data:cs, borderColor: candle ? 'transparent' : '#e6e6e6', borderWidth:1.6, pointRadius:ptR, pointBackgroundColor:ptC, pointBorderWidth:0, fill:false},
+    {label:'_h', data:hs, borderColor:'transparent', pointRadius:0, fill:false}, {label:'_l', data:ls, borderColor:'transparent', pointRadius:0, fill:false},
+    ...tds]},
+    options:{...common, plugins:{...common.plugins, tooltip:{filter: x => x.dataset.label[0] !== '_', callbacks:{...common.plugins.tooltip.callbacks,
+      afterBody: it => { const i = it[0] ? it[0].dataIndex : -1; if (!candle || i < 0 || cs[i] == null) return '';
+        return aps[i] ? '(시고저 없음 - 전일 종가로 근사)' : `시 ${os_[i].toLocaleString()} · 고 ${hs[i].toLocaleString()} · 저 ${ls[i].toLocaleString()} · 종 ${cs[i].toLocaleString()}`; }}}},
+      scales:{x:xs, y:{ticks:tick, grid}}}});
+  c1.$candles = candle ? {c: cs, o: os_, h: hs, l: ls, ap: aps} : null; c1.update('none');
+  charts.push(c1);
   charts.push(new Chart($('c2'), {type:'line', data:{labels:lab, datasets:[
     {label:'%B', data:pbv, borderColor:'#e599f7', borderWidth:1.3, pointRadius:0},
     {label:'100', data:lab.map(()=>100), borderColor:'#ff6b6b66', borderWidth:1, pointRadius:0, borderDash:[3,3]},
