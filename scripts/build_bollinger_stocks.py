@@ -11,6 +11,10 @@
   가격+밴드 / %B / 밴드폭 차트를 그린다. 날짜 배열은 페이지에 한 번만 둔다.
 - 장중 잠정(2026-12-04 사용자 "당일 잠정가격으로 10시 13시"): live_beat_days.py가 10시 이후 실행 때 main(live)로
   네이버 등락률을 오늘 한 줄로 붙여 html+json만 커밋한다. 확정은 다음 날 아침 파이프라인 또는 밴드 갱신이 덮어씀.
+- MP 연결(2026-12-04 사용자 "MP랑 연결해서 하단에 있는지 없는지, MP지수가 볼린저 상단인지 하단인지"): MP 3종(트로이·쉴드·
+  민구, 롱숏은 제외 요청) 보유 종목(process_mp_orders.get_holdings)과 MP 지수(각 MP 페이지에 박힌 mpIndex)를 같이 넣는다. 가격이 MP 지수보다
+  앞선 날(장중·시총 이어붙임)은 보유 비중 x 등락률로 잠정 지수를 붙인다. MP 영역은 MP 페이지와 같은 비밀번호로 연다(클라이언트 확인).
+- 상태 7단계(2026-12-04): 상단 돌파 / 상단 근접 80~100 / 중간 위 60~80 / 중앙 근접 40~60 / 중간 아래 20~40 / 하단 근접 0~20 / 하단 이탈.
 - 유니버스: 코스피+코스닥 보통주(스팩/우선주/리츠 제외), 기준일에 가격이 있고 20거래일 이상인 종목.
 파이프라인: run_pipeline.py에서 build_bollinger_breakout.py 다음(재시도 단계 포함), 밴드 갱신 체인에서 build_beat_days 다음.
 """
@@ -25,6 +29,7 @@ import pandas as pd
 sys.path.insert(0, os.path.dirname(__file__))
 from build_relative_strength import (MKTCAP_CACHE_PATH, PRICES_PATH, assign_sectors,  # noqa: E402
                                      exclusion_mask, read_recent_prices)
+from mp_portfolios import ALL_PORTFOLIOS, DEFAULT_PW_HASH  # noqa: E402
 
 BASE_DIR = os.path.join(os.path.dirname(__file__), "..")
 OUT_PATH = os.path.join(BASE_DIR, "docs", "bollinger_stocks.html")
@@ -35,6 +40,86 @@ N, K = 20, 2.0           # 표 기본값(차트는 브라우저에서 바꿀 수
 PCT_WIN = 250            # 밴드폭 백분위 기간(1년)
 SQUEEZE = 10             # 밴드폭 1년 백분위 이하 = 스퀴즈
 SPLIT_MOVE = 0.31
+MP_SHORT = {"troy_mp": "트로이", "shield_mp": "쉴드", "mingu_mp": "민구"}   # 롱숏MP는 빼달라고 함(2026-12-04)
+
+
+def state_of(p, above, below):
+    """%B(0~1) -> 7단계: 3 상단 돌파 / 2 상단 근접(80~100) / 1 중간 위(60~80) / 0 중앙 근접(40~60) /
+    -1 중간 아래(20~40) / -2 하단 근접(0~20) / -3 하단 이탈."""
+    if above:
+        return 3
+    if below:
+        return -3
+    return 2 if p >= 0.8 else 1 if p >= 0.6 else 0 if p >= 0.4 else -1 if p >= 0.2 else -2
+
+
+def read_mp_index(path):
+    """MP 페이지(build_troy_mp_page.py 결과)에 박힌 dates·mpIndex 배열을 읽는다."""
+    import re
+    h = open(path, encoding="utf-8").read()
+    d = re.search(r"const dates = (\[[^\]]*\])", h)
+    m = re.search(r"const mpIndex = (\[[^\]]*\])", h)
+    if not d or not m:
+        return None
+    return pd.Series(json.loads(m.group(1)), index=json.loads(d.group(1)))
+
+
+def build_mp(wide_raw, live=None):
+    """MP별 보유 종목(코드·비중)과 MP 지수(+ 볼린저 상태). 가격이 MP 지수보다 앞선 날(장중 잠정·시총 이어붙임)은
+    보유 비중 x 종목 등락률로 잠정 지수를 이어 붙인다."""
+    import process_mp_orders as pmo
+    out = []
+    for P in ALL_PORTFOLIOS:
+        pid = P["id"]
+        if pid not in MP_SHORT:
+            continue
+        try:
+            ser = read_mp_index(P["out_path"])
+            h = pmo.get_holdings(P)
+        except Exception as e:  # noqa: BLE001
+            print(f"경고: {pid} 읽기 실패({type(e).__name__}: {e})")
+            continue
+        if ser is None or not h:
+            continue
+        hold = [{"c": x["code"], "n": x["name"], "w": round(float(x["weight_pct"]), 2)} for x in h["holdings"]
+                if x.get("shares") and x["shares"] > 0]
+        prov, skip = [], None
+        last = ser.index[-1].replace("-", "")
+        for d in [d for d in wide_raw.index if d > last]:
+            i = wide_raw.index.get_loc(d)
+            r = (wide_raw.iloc[i] / wide_raw.iloc[i - 1] - 1).to_dict()
+            if live and d == live["date"]:
+                r.update(live["ret"])      # 장중 스냅샷엔 ETF(롱숏 인버스 등)도 있다
+            tot = miss = 0.0
+            for x in hold:
+                v = r.get(x["c"], np.nan)
+                if v is None or not np.isfinite(v):
+                    miss += x["w"]
+                else:
+                    tot += x["w"] / 100 * v
+            if miss > 5:                   # 가격 없는 비중이 크면(시총 이어붙인 날의 ETF 등) 잠정 지수를 만들지 않는다
+                skip = f"{d[4:6]}/{d[6:]} 잠정 생략(가격 없는 보유 {miss:.0f}%)"
+                break
+            ser[f"{d[:4]}-{d[4:6]}-{d[6:]}"] = ser.iloc[-1] * (1 + tot)
+            prov.append(f"{d[4:6]}/{d[6:]}")
+        v = ser.values.astype(float)
+        st = pbv = bwv = None
+        lv = {}
+        nn = min(N, len(v))      # 이력이 20일 안 된 MP(쉴드 11/10 시작)는 있는 날만큼(10일 이상)으로 임시 계산
+        if nn >= 10:
+            lv["nn"] = nn
+            w = v[-nn:]
+            m, sd = w.mean(), w.std()
+            u, l = m + K * sd, m - K * sd
+            pbv = (v[-1] - l) / (u - l) if u > l else 0.5
+            st, bwv = state_of(pbv, v[-1] > u, v[-1] < l), (u - l) / m * 100
+            lv = {"uu": round((u / v[-1] - 1) * 100, 2), "md": round((m / v[-1] - 1) * 100, 2), "dl": round((l / v[-1] - 1) * 100, 2),
+                  "rr": round((1 - pbv) / pbv, 2) if 0 < pbv < 1 else None}
+        out.append({"id": pid, "nm": P["name"], "sh": MP_SHORT.get(pid, P["name"]), "dates": list(ser.index),
+                    "c": [round(float(x), 2) for x in v], "prov": prov, "skip": skip, "hold": hold,
+                    "st": st, "pb": None if pbv is None else round(pbv * 100, 1), "bw": None if bwv is None else round(bwv, 2),
+                    "d1": round((v[-1] / v[-2] - 1) * 100, 2) if len(v) > 1 else None, **lv})
+    return out
 
 
 def adjust_splits(wide):
@@ -95,6 +180,7 @@ def main(live=None):
     wide = wide[meta.index]
     wide = wide.loc[:, wide.iloc[-1].notna() & (wide.notna().sum() >= N)]
     meta = meta.loc[wide.columns]
+    wide_raw = wide.copy()
     wide, n_split = adjust_splits(wide)
     codes = list(wide.columns)
     dates = [datetime.strptime(d, "%Y%m%d").strftime("%Y-%m-%d") for d in wide.index]
@@ -134,7 +220,7 @@ def main(live=None):
         p = pb[c].iloc[-1]
         if not np.isfinite(p):
             continue
-        state = 2 if above[c].iloc[-1] else -2 if below[c].iloc[-1] else 1 if p >= 0.8 else -1 if p <= 0.2 else 0
+        state = state_of(p, above[c].iloc[-1], below[c].iloc[-1])
         m = mid[c].values
         slope = (m[-1] / m[-6] - 1) * 100 if L >= 5 and np.isfinite(m[-6]) else np.nan
         sec, src = sectors.get(c, ("미분류", ""))
@@ -145,12 +231,15 @@ def main(live=None):
             "d1": None if not np.isfinite(x[-2]) else round((x[-1] / x[-2] - 1) * 100, 2),
             "d20": None if L < 20 or not np.isfinite(x[-21]) else round((x[-1] / x[-21] - 1) * 100, 1),
             "st": state, "pb": round(float(p) * 100, 1),
-            "run": int(ra[j] if state == 2 else rb[j] if state == -2 else 0),
+            "run": int(ra[j] if state == 3 else rb[j] if state == -3 else 0),
             "su": int(since_up[j]),
             "bw": rnd(bw[c].iloc[-1]),
             "bwp": None if not np.isfinite(bwp[c].iloc[-1]) else int(round(bwp[c].iloc[-1])),
-            "sqb": 1 if state == 2 and sq_recent[j] else 0,
+            "sqb": 1 if state == 3 and sq_recent[j] else 0,
             "dm": round((x[-1] / m[-1] - 1) * 100, 1),
+            # 지금 위치 기준 손익비(2026-12-04): 상단까지 여력 / 하단까지 하락폭 = (1 - %B) / %B, 밴드 밖이면 없음
+            "uu": round((up[c].iloc[-1] / x[-1] - 1) * 100, 1), "md": round((m[-1] / x[-1] - 1) * 100, 1),
+            "dl": round((lo[c].iloc[-1] / x[-1] - 1) * 100, 1), "rr": round((1 - float(p)) / float(p), 2) if 0 < p < 1 else None,
             "sl": None if not np.isfinite(slope) else round(slope, 2),
         })
 
@@ -167,13 +256,17 @@ def main(live=None):
 
     label = dates[-1] + (f" 장중 잠정 {live['ts']}" if live_on else "")
     out = {"asof": dates[-1], "ver": dates[-1] + (live["ts"].replace(":", "") if live_on else "c"),
-           "dates": dates, "rows": rows, "n": N, "k": K, "sq": SQUEEZE}
+           "dates": dates, "rows": rows, "n": N, "k": K, "sq": SQUEEZE, "mp": build_mp(wide_raw, live if live_on else None), "pw": DEFAULT_PW_HASH}
     html = (TEMPLATE.replace("__UPDATED__", datetime.now().strftime("%Y-%m-%d %H:%M")).replace("__ASOF__", label)
             .replace("__DATA__", json.dumps(out, ensure_ascii=False, separators=(",", ":"))))
     with open(OUT_PATH, "w", encoding="utf-8") as fh:
         fh.write(html)
-    nu = sum(r["st"] == 2 for r in rows)
-    nl = sum(r["st"] == -2 for r in rows)
+    nu = sum(r["st"] == 3 for r in rows)
+    nl = sum(r["st"] == -3 for r in rows)
+    for m in out["mp"]:
+        print(f"  {m['nm']}: 지수 %B {m['pb']} 상태 {m['st']}{' (잠정 ' + ','.join(m['prov']) + ')' if m['prov'] else ''}, "
+              f"보유 {len(m['hold'])}종목 중 하단 근접·이탈 "
+              f"{sum(1 for x in m['hold'] if any(r['c'] == x['c'] and r['st'] <= -2 for r in rows))}")
     print(f"종목 {len(rows)}개, {dates[0]} ~ {dates[-1]}, 분할 보정 {n_split}건 | 상단 돌파 {nu}, 하단 이탈 {nl} | "
           f"저장 완료: {OUT_PATH} ({len(html) // 1024}KB), 상세 {DETAIL_DIR}")
 
@@ -209,8 +302,17 @@ TEMPLATE = r"""<!doctype html>
   tr.st { cursor:pointer; } tr.st:hover { background:#1a1f28; }
   .pos { color:#ff8787; } .neg { color:#74a7ff; } .sub { color:#7c828b; }
   .tag { display:inline-block; padding:1px 7px; border-radius:999px; font-size:11px; }
-  .t2 { background:#c92a2a; color:#fff; } .t1 { background:#5c2b2b; color:#ffc9c9; } .t0 { background:#2a2e37; color:#c9ccd1; }
-  .tm1 { background:#1f3256; color:#c5d8ff; } .tm2 { background:#1c5bd6; color:#fff; } .sq { background:#7048e8; color:#fff; margin-left:3px; }
+  .t3 { background:#c92a2a; color:#fff; } .t2 { background:#5c2b2b; color:#ffc9c9; } .t1 { background:#3a2c2f; color:#e6b8b8; }
+  .t0 { background:#2b3a33; color:#b2f2bb; } .tm1 { background:#272f3d; color:#b4c6e7; } .tm2 { background:#1f3256; color:#c5d8ff; }
+  .tm3 { background:#1c5bd6; color:#fff; } .tna { background:#2a2e37; color:#9aa0a6; } .sq { background:#7048e8; color:#fff; margin-left:3px; }
+  .mpb { display:inline-block; padding:0 5px; margin-right:3px; border-radius:4px; font-size:11px; background:#2a2e37; color:#ffd8a8; }
+  .mpgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); gap:12px; }
+  .mpc { background:#1a1d24; border:1px solid #23262e; border-radius:12px; padding:12px 14px; font-size:12px; color:#9aa0a6; line-height:1.7; }
+  .mpc h3 { font-size:14px; color:#e6e6e6; margin:0 0 4px 0; } .mpc .big { font-size:16px; color:#e6e6e6; font-weight:700; }
+  .mpc a { color:#c9ccd1; cursor:pointer; text-decoration:underline dotted; } .mpc .lst { margin-top:4px; }
+  .mpc button, #mpbox button { background:#2a2e37; color:#e6e6e6; border:0; border-radius:6px; padding:4px 10px; cursor:pointer; font-family:inherit; font-size:12px; margin:6px 4px 0 0; }
+  .dist { display:flex; gap:3px; margin:6px 0 2px 0; } .dist span { flex:1; text-align:center; border-radius:4px; padding:2px 0; font-size:11px; }
+  #mpbox h2 { font-size:15px; margin:0 0 6px 0; }
   .bar { position:relative; display:inline-block; width:70px; height:8px; background:#23262e; border-radius:4px; vertical-align:middle; margin-left:6px; }
   .bar i { position:absolute; top:-2px; width:3px; height:12px; border-radius:2px; background:#e6e6e6; }
   .bar b { position:absolute; top:0; bottom:0; left:20%; right:20%; background:#2f3540; }
@@ -235,6 +337,8 @@ TEMPLATE = r"""<!doctype html>
 
 <div class="cards" id="cards"></div>
 
+<div class="box" id="mpbox"></div>
+
 <div class="box">
   <div class="ctl">
     <input type="search" id="q" placeholder="종목명·코드 검색">
@@ -242,6 +346,7 @@ TEMPLATE = r"""<!doctype html>
     <select id="cap"><option value="0">시총 전체</option><option value="500">500억 이상</option><option value="1000">1,000억 이상</option>
       <option value="2000" selected>2,000억 이상</option><option value="5000">5,000억 이상</option><option value="10000">1조 이상</option></select>
     <select id="sec"><option value="">전체 섹터</option></select>
+    <select id="mpf" style="display:none"><option value="">MP 상관없이</option><option value="*">MP 보유 종목 전체</option></select>
   </div>
   <div class="ctl"><div class="seg" id="stf"></div></div>
   <div class="desc" id="cnt"></div>
@@ -253,6 +358,9 @@ TEMPLATE = r"""<!doctype html>
   <b>읽는 법</b> · 볼린저 밴드 = 20일 이동평균(중심선) ± 2 × 20일 표준편차. <b>%B</b> = 밴드 안 위치(0 = 하단, 50 = 중심선, 100 = 상단, 100 초과 = 상단 돌파).
   <b>밴드폭</b> = (상단 − 하단) / 중심선, <b>폭 백분위</b> = 지금 밴드폭이 최근 1년 중 몇 % 위치인지(낮을수록 수축 = 스퀴즈, 10 이하를 스퀴즈로 표시).
   <b>스퀴즈 후 돌파</b> = 최근 10일 안에 스퀴즈였다가 오늘 상단을 뚫은 종목. <b>연속</b> = 상단 돌파(하단 이탈)가 이어진 거래일 수.
+  <b>상태</b> = %B 기준 7단계: 상단 돌파(100 초과) · 상단 근접(80~100) · 중간 위(60~80) · 중앙 근접(40~60) · 중간 아래(20~40) · 하단 근접(0~20) · 하단 이탈(0 미만).
+  <b>손익비</b>(지금 위치 기준) = 상단까지 남은 상승 여력 ÷ 하단까지 하락폭 = (100 − %B) ÷ %B. 1 미만이면 하단까지 빠질 폭이 상단까지 오를 폭보다 큼(주황), 2 이상은 초록.
+  상단 위·하단 아래(밴드 밖)는 계산하지 않음. <b>상단까지·중심선까지·하단까지</b> = 지금 가격에서 그 선까지 몇 %인지(오늘 밴드 기준, 밴드는 매일 움직임).<br>
   <b>최근 돌파</b> = 20거래일 안에서 마지막으로 상단을 넘은 날이 며칠 전인지(0 = 오늘).<br>
   장중(10시·13시)에는 네이버 시세 등락률로 오늘 값을 잠정 반영하고, 확정 종가(다음 날 아침 KRX 또는 밴드 갱신)가 들어오면 자동으로 바뀝니다.<br>
   종가는 수정주가가 아니라서 하루 ±31% 넘게 움직인 날(분할·병합 등)은 그 이전 가격을 비율로 맞춰 이었습니다. 확정 종가가 아직 없는 날은 '기업 밴드 찾기 2 - 갱신용' 시총 변화로 이어 붙인 값입니다.
@@ -278,10 +386,17 @@ TEMPLATE = r"""<!doctype html>
 <script>
 const D = __DATA__;
 const $ = id => document.getElementById(id);
-const ST = {2:['상단 돌파','t2'],1:['상단 근접','t1'],0:['중간','t0'],'-1':['하단 근접','tm1'],'-2':['하단 이탈','tm2']};
-const FILTERS = [['all','전체'],['up','상단 돌파'],['sqb','스퀴즈 후 돌파'],['near','상단 근접'],['rec','최근 5일 돌파'],['sq','스퀴즈'],['lnear','하단 근접'],['low','하단 이탈']];
+const ST = {3:['상단 돌파','t3'],2:['상단 근접','t2'],1:['중간 위','t1'],0:['중앙 근접','t0'],'-1':['중간 아래','tm1'],'-2':['하단 근접','tm2'],'-3':['하단 이탈','tm3']};
+const SORDER = [3,2,1,0,-1,-2,-3];
+const FILTERS = [['all','전체'],['up','상단 돌파'],['sqb','스퀴즈 후 돌파'],['near','상단 근접'],['rec','최근 5일 돌파'],['mid','중앙 근접'],['sq','스퀴즈'],['lnear','하단 근접'],['low','하단 이탈'],['lboth','하단 근접+이탈']];
+let UNLOCK = false; try { UNLOCK = sessionStorage.getItem('mp_unlocked_shared') === '1'; } catch (e) {}
+const HOLD = {}, BYC = {};
+D.rows.forEach(r => BYC[r.c] = r);
+D.mp.forEach(m => m.hold.forEach(h => (HOLD[h.c] = HOLD[h.c] || []).push({id:m.id, sh:m.sh, w:h.w})));
+D.rows.forEach(r => { r.mpw = HOLD[r.c] ? HOLD[r.c].reduce((a,x)=>a+x.w,0) : null; });
 let flt = 'all', sortK = 'pb', sortDir = -1, shown = 300, LIST = [];
 const fmt = (v, d=1) => v==null ? '-' : v.toLocaleString(undefined,{minimumFractionDigits:d, maximumFractionDigits:d});
+const rrTxt = r => r.rr!=null ? `<b style="color:${r.rr>=2?'#69db7c':r.rr>=1?'#e6e6e6':'#ffa94d'}">${fmt(r.rr,2)}</b>` : `<span class="sub">${r.pb>=100?'상단 위':'하단 아래'}</span>`;
 const pc = (v, d=1) => v==null ? '<span class="sub">-</span>' : `<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${fmt(v,d)}</span>`;
 
 // 섹터 목록
@@ -291,27 +406,33 @@ FILTERS.forEach(([k,l]) => { const b = document.createElement('button'); b.textC
 
 function base() {
   const q = $('q').value.trim(), mkt = $('mkt').value, minCap = +$('cap').value, sec = $('sec').value;
-  return D.rows.filter(r => (!mkt || r.m===mkt) && (minCap<=0 || (r.cap!=null && r.cap>=minCap)) && (!sec || r.s===sec)
-    && (!q || r.n.includes(q) || r.c.includes(q)));
+  const mpf = UNLOCK ? $('mpf').value : '';
+  return D.rows.filter(r => (!mkt || r.m===mkt) && (mpf || minCap<=0 || (r.cap!=null && r.cap>=minCap)) && (!sec || r.s===sec)
+    && (!q || r.n.includes(q) || r.c.includes(q))
+    && (!mpf || (HOLD[r.c] && (mpf==='*' || HOLD[r.c].some(x => x.id===mpf)))));
 }
 function pass(r) {
   switch (flt) {
-    case 'up': return r.st===2; case 'sqb': return r.sqb===1; case 'near': return r.st===1; case 'rec': return r.su>=0 && r.su<5;
-    case 'sq': return r.bwp!=null && r.bwp<=D.sq; case 'lnear': return r.st===-1; case 'low': return r.st===-2; default: return true;
+    case 'up': return r.st===3; case 'sqb': return r.sqb===1; case 'near': return r.st===2; case 'rec': return r.su>=0 && r.su<5;
+    case 'mid': return r.st===0; case 'sq': return r.bwp!=null && r.bwp<=D.sq; case 'lnear': return r.st===-2; case 'low': return r.st===-3;
+    case 'lboth': return r.st<=-2; default: return true;
   }
 }
 function cards(B) {
   const n = B.length || 1, c = f => B.filter(f).length;
-  const items = [['up','상단 돌파', c(r=>r.st===2)], ['sqb','스퀴즈 후 돌파', c(r=>r.sqb===1)], ['sq','스퀴즈(폭 하위 '+D.sq+'%)', c(r=>r.bwp!=null&&r.bwp<=D.sq)],
-                 ['low','하단 이탈', c(r=>r.st===-2)]];
+  const items = [['up','상단 돌파', c(r=>r.st===3)], ['near','상단 근접 (%B 80~100)', c(r=>r.st===2)], ['mid','중앙 근접 (%B 40~60)', c(r=>r.st===0)],
+                 ['lnear','하단 근접 (%B 0~20)', c(r=>r.st===-2)], ['low','하단 이탈', c(r=>r.st===-3)], ['sqb','스퀴즈 후 돌파', c(r=>r.sqb===1)],
+                 ['sq','스퀴즈(폭 하위 '+D.sq+'%)', c(r=>r.bwp!=null&&r.bwp<=D.sq)]];
   const above = c(r=>r.pb>=50);
   $('cards').innerHTML = items.map(([k,l,v]) => `<div class="card" data-k="${k}">${l}<div class="val">${v.toLocaleString()}</div>${(v/n*100).toFixed(1)}% · 필터 안 ${B.length.toLocaleString()}종목 중</div>`).join('')
     + `<div class="card" data-k="all">중심선(20일선) 위<div class="val">${(above/n*100).toFixed(1)}%</div>${above.toLocaleString()} / ${B.length.toLocaleString()}종목</div>`;
   document.querySelectorAll('#cards .card').forEach(el => el.onclick = () => { document.querySelector(`#stf button[data-k="${el.dataset.k}"]`).click(); });
 }
-const COLS = [['n','종목','l'],['s','섹터','l'],['m','시장','l'],['cap','시총(억)'],['px','종가'],['d1','1일%'],['d20','20일%'],['st','상태'],['pb','%B'],['run','연속'],['su','최근 돌파'],
-              ['bw','밴드폭%'],['bwp','폭 백분위'],['dm','중심선 대비%'],['sl','20일선 기울기(5일)%']];
+const COLS0 = [['n','종목','l'],['s','섹터','l'],['m','시장','l'],['mpw','MP 보유(비중%)'],['cap','시총(억)'],['px','종가'],['d1','1일%'],['d20','20일%'],['st','상태'],['pb','%B'],['run','연속'],['su','최근 돌파'],
+              ['uu','상단까지%'],['md','중심선까지%'],['dl','하단까지%'],['rr','손익비'],['bw','밴드폭%'],['bwp','폭 백분위'],['sl','20일선 기울기(5일)%']];
+let COLS = COLS0.filter(c => c[0] !== 'mpw');
 function render() {
+  COLS = UNLOCK ? COLS0 : COLS0.filter(c => c[0] !== 'mpw');
   const B = base(); cards(B);
   LIST = B.filter(pass);
   const k = sortK;
@@ -323,12 +444,14 @@ function render() {
   const body = LIST.slice(0, shown).map((r,i) => {
     const t = ST[r.st];
     const pbx = Math.max(0, Math.min(100, (r.pb + 20) / 140 * 100));   // -20~120을 막대에
+    const mpc = UNLOCK ? `<td>${HOLD[r.c] ? HOLD[r.c].map(x => `<span class="mpb">${x.sh} ${x.w.toFixed(1)}</span>`).join('') : '<span class="sub">-</span>'}</td>` : '';
     return `<tr class="st" data-i="${i}"><td>${r.n} <span class="sub">${r.c}</span></td><td>${r.s}${r.u?'':' <span class="sub">·N</span>'}</td><td>${r.m==='P'?'코스피':'코스닥'}</td>
-      <td>${r.cap==null?'-':r.cap.toLocaleString()}</td><td>${r.px==null?'-':r.px.toLocaleString()}</td><td>${pc(r.d1,2)}</td><td>${pc(r.d20)}</td>
+      ${mpc}<td>${r.cap==null?'-':r.cap.toLocaleString()}</td><td>${r.px==null?'-':r.px.toLocaleString()}</td><td>${pc(r.d1,2)}</td><td>${pc(r.d20)}</td>
       <td><span class="tag ${t[1]}">${t[0]}</span>${r.sqb?'<span class="tag sq">스퀴즈 후</span>':''}</td>
       <td>${fmt(r.pb)}<span class="bar"><b style="left:${20/140*100}%;right:${20/140*100}%"></b><i style="left:calc(${pbx}% - 1px)"></i></span></td>
       <td>${r.run||'<span class="sub">-</span>'}</td><td>${r.su<0?'<span class="sub">-</span>':r.su===0?'오늘':r.su+'일 전'}</td>
-      <td>${fmt(r.bw)}</td><td>${r.bwp==null?'-':r.bwp}${r.bwp!=null&&r.bwp<=D.sq?' <span class="tag sq">수축</span>':''}</td><td>${pc(r.dm)}</td><td>${pc(r.sl,2)}</td></tr>`;
+      <td>${pc(r.uu)}</td><td>${pc(r.md)}</td><td>${pc(r.dl)}</td><td>${rrTxt(r)}</td>
+      <td>${fmt(r.bw)}</td><td>${r.bwp==null?'-':r.bwp}${r.bwp!=null&&r.bwp<=D.sq?' <span class="tag sq">수축</span>':''}</td><td>${pc(r.sl,2)}</td></tr>`;
   }).join('');
   $('tbl').innerHTML = head + body;
   $('more').innerHTML = LIST.length > shown ? `<button>${(LIST.length - shown).toLocaleString()}종목 더 보기</button>` : '';
@@ -336,7 +459,53 @@ function render() {
   document.querySelectorAll('#tbl th').forEach(th => th.onclick = () => { const k = th.dataset.k; if (k===sortK) sortDir = -sortDir; else { sortK = k; sortDir = ['n','s','m'].includes(k) ? 1 : -1; } render(); });
   document.querySelectorAll('#tbl tr.st').forEach(tr => tr.onclick = () => openAt(+tr.dataset.i));
 }
-['q','mkt','cap','sec'].forEach(id => $(id).addEventListener('input', () => { shown = 300; render(); }));
+['q','mkt','cap','sec','mpf'].forEach(id => $(id).addEventListener('input', () => { shown = 300; render(); }));
+
+// ---- MP 연결 ----
+async function sha256Hex(str) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2,'0')).join(''); }
+const tagOf = st => st==null ? '<span class="tag tna">20일 미만</span>' : `<span class="tag ${ST[st][1]}">${ST[st][0]}</span>`;
+function mpBox() {
+  if (!UNLOCK) {
+    $('mpbox').innerHTML = `<h2>MP 연결</h2><div class="desc">MP 보유 종목이 밴드 어디에 있는지, MP 지수가 볼린저 상단·하단 어디인지 보여줍니다. MP 페이지와 같은 비밀번호로 열립니다.</div>
+      <div class="ctl"><input type="password" id="pw" placeholder="MP 비밀번호"><button id="pwb">열기</button><span id="pwm" class="sub"></span></div>`;
+    const go = async () => { if (await sha256Hex($('pw').value) === D.pw) { try { sessionStorage.setItem('mp_unlocked_shared','1'); } catch (e) {} UNLOCK = true; mpInit(); }
+      else $('pwm').textContent = '비밀번호가 틀렸습니다'; };
+    $('pwb').onclick = go; $('pw').onkeydown = e => { if (e.key === 'Enter') go(); };
+    return;
+  }
+  const card = (m, k) => {
+    const hs = m.hold.map(h => ({...h, r: BYC[h.c]})).sort((a,b) => b.w - a.w);
+    const have = hs.filter(h => h.r), miss = hs.filter(h => !h.r);
+    const cnt = st => have.filter(h => h.r.st === st).length;
+    const lnk = h => `<a data-c="${h.c}" data-mp="${m.id}">${h.n}</a> <span class="sub">${h.w.toFixed(1)}% · %B ${fmt(h.r.pb,0)}</span>`;
+    const low = have.filter(h => h.r.st <= -2).sort((a,b) => a.r.pb - b.r.pb), up = have.filter(h => h.r.st === 3).sort((a,b) => b.r.pb - a.r.pb);
+    const wsum = f => have.filter(f).reduce((a,h) => a + h.w, 0);
+    return `<div class="mpc"><h3>${m.nm}</h3>
+      MP 지수 ${tagOf(m.st)}${m.nn && m.nn < D.n ? ` <span class="sub">(${m.nn}일 밴드, 이력 부족)</span>` : ''} <span class="big">%B ${m.pb==null?'-':fmt(m.pb)}</span> ${m.d1==null?'':pc(m.d1,2)+'%'}
+      ${m.prov.length ? `<span class="sub"> · ${m.prov.join(',')} 잠정(보유 비중×등락률)</span>` : ''}${m.skip ? `<span class="sub"> · ${m.skip}</span>` : ''}<br>
+      ${m.uu==null?'':`손익비 ${rrTxt(m)} <span class="sub">· 상단까지 ${pc(m.uu,1)}% · 중심선까지 ${pc(m.md,1)}% · 하단까지 ${pc(m.dl,1)}%</span><br>`}
+      <span class="sub">밴드폭 ${m.bw==null?'-':fmt(m.bw,1)+'%'} · 지수 ${m.c[m.c.length-1].toLocaleString(undefined,{maximumFractionDigits:1})} (${m.dates[m.dates.length-1]})</span>
+      <div class="dist">${SORDER.map(st => `<span class="tag ${ST[st][1]}" title="${ST[st][0]}">${cnt(st)}</span>`).join('')}</div>
+      <div class="sub">↑ 왼쪽부터 상단 돌파 · 상단 근접 · 중간 위 · 중앙 근접 · 중간 아래 · 하단 근접 · 하단 이탈 (보유 ${hs.length}종목)</div>
+      <div class="lst"><b style="color:#74a7ff">하단 근접·이탈 ${low.length}종목 (비중 ${wsum(h=>h.r.st<=-2).toFixed(1)}%)</b>: ${low.length ? low.map(lnk).join(', ') : '<span class="sub">없음</span>'}</div>
+      <div class="lst"><b style="color:#ff8787">상단 돌파 ${up.length}종목 (비중 ${wsum(h=>h.r.st===3).toFixed(1)}%)</b>: ${up.length ? up.map(lnk).join(', ') : '<span class="sub">없음</span>'}</div>
+      ${miss.length ? `<div class="lst sub">볼린저 데이터 없음: ${miss.map(h => h.n + ' ' + h.w.toFixed(1) + '%').join(', ')}</div>` : ''}
+      <button data-ix="${k}">MP 지수 차트</button><button data-tb="${m.id}">보유 종목 표로 보기</button></div>`;
+  };
+  $('mpbox').innerHTML = `<h2>MP 연결</h2><div class="desc">MP 지수와 보유 종목의 볼린저 위치(20일·2σ). 지수는 각 MP 페이지의 MP지수, 보유는 최근 종가 기준 비중입니다.
+    종목 이름을 누르면 차트, '보유 종목 표로 보기'는 아래 표를 그 MP 종목으로 거릅니다.</div><div class="mpgrid">${D.mp.map(card).join('')}</div>`;
+  document.querySelectorAll('#mpbox a[data-c]').forEach(a => a.onclick = () => { $('mpf').value = a.dataset.mp; shown = 300; render(); openCode(a.dataset.c); });
+  document.querySelectorAll('#mpbox button[data-ix]').forEach(b => b.onclick = () => openMP(+b.dataset.ix));
+  document.querySelectorAll('#mpbox button[data-tb]').forEach(b => b.onclick = () => { $('mpf').value = b.dataset.tb; document.querySelector('#stf button[data-k="all"]').click();
+    $('tbl').scrollIntoView({behavior:'smooth'}); });
+}
+function mpInit() {
+  if (UNLOCK) {
+    $('mpf').style.display = '';
+    if ($('mpf').options.length <= 2) D.mp.forEach(m => { const o = document.createElement('option'); o.value = m.id; o.textContent = m.nm + ' 보유'; $('mpf').appendChild(o); });
+  }
+  mpBox(); render();
+}
 
 // ---- 상세 차트 ----
 const PERIODS = [['3달',63],['6달',126],['1년',250],['2년',9999]];
@@ -352,19 +521,24 @@ function load(code) {
 function openAt(i) {
   if (i < 0 || i >= LIST.length) return;
   idx = i; const r = LIST[i];
-  load(r.c).then(d => { CUR = {r, d}; draw(); $('overlay').classList.add('open'); history.replaceState(null, '', '#' + r.c); });
+  load(r.c).then(d => { CUR = {r, d, lab: D.dates}; draw(); $('overlay').classList.add('open'); history.replaceState(null, '', '#' + r.c); });
 }
+function openMP(k) {
+  if (k < 0 || k >= D.mp.length) return;
+  const m = D.mp[k]; CUR = {mp: m, k, d: {c: m.c}, lab: m.dates}; draw(); $('overlay').classList.add('open');
+}
+const step = dlt => CUR && CUR.mp ? openMP(CUR.k + dlt) : openAt(idx + dlt);
 function openCode(code) {
   let i = LIST.findIndex(r => r.c === code);
   if (i < 0) { const r = D.rows.find(x => x.c === code); if (!r) return; LIST = [r].concat(LIST); i = 0; }
   openAt(i);
 }
 function closeP() { $('overlay').classList.remove('open'); history.replaceState(null, '', location.pathname + location.search); }
-$('cls').onclick = closeP; $('prev').onclick = () => openAt(idx - 1); $('next').onclick = () => openAt(idx + 1);
+$('cls').onclick = closeP; $('prev').onclick = () => step(-1); $('next').onclick = () => step(1);
 $('overlay').onclick = e => { if (e.target.id === 'overlay') closeP(); };
 document.addEventListener('keydown', e => {
   if (!$('overlay').classList.contains('open')) return;
-  if (e.key === 'Escape') closeP(); else if (e.key === 'ArrowLeft') openAt(idx - 1); else if (e.key === 'ArrowRight') openAt(idx + 1);
+  if (e.key === 'Escape') closeP(); else if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1);
 });
 
 function bands(c, n, k) {
@@ -380,20 +554,28 @@ function bands(c, n, k) {
 }
 function draw() {
   if (!CUR) return;
-  const {r, d} = CUR, n = +$('pn').value, k = +$('pk').value;
+  const {r, d, mp} = CUR, n = +$('pn').value, k = +$('pk').value;
   const c = d.c, b = bands(c, n, k), L = c.length;
   let s = Math.max(0, L - per); while (s < L && c[s] == null) s++;
-  const lab = D.dates.slice(s), cs = c.slice(s), mid = b.mid.slice(s), up = b.up.slice(s), lo = b.lo.slice(s);
+  const lab = CUR.lab.slice(s), cs = c.slice(s), mid = b.mid.slice(s), up = b.up.slice(s), lo = b.lo.slice(s);
   const pbv = cs.map((v,i) => (v==null||up[i]==null||up[i]===lo[i]) ? null : (v - lo[i]) / (up[i] - lo[i]) * 100);
   const bwv = cs.map((v,i) => mid[i]==null ? null : (up[i] - lo[i]) / mid[i] * 100);
   const ptR = cs.map((v,i) => v!=null && up[i]!=null && v > up[i] ? 3 : v!=null && lo[i]!=null && v < lo[i] ? 3 : 0);
   const ptC = cs.map((v,i) => v!=null && up[i]!=null && v > up[i] ? '#ff6b6b' : '#74a7ff');
+  const last = cs.length - 1, pbl = pbv[last], bwl = bwv[last];
+  const bandTxt = `${n}일·${k}σ 기준 %B ${pbl==null?'-':pbl.toFixed(1)} · 밴드폭 ${bwl==null?'-':bwl.toFixed(1)}% · 상단 ${up[last]==null?'-':Math.round(up[last]).toLocaleString()} / 중심 ${mid[last]==null?'-':Math.round(mid[last]).toLocaleString()} / 하단 ${lo[last]==null?'-':Math.round(lo[last]).toLocaleString()}`;
+  if (mp) {
+    $('pt').innerHTML = `${mp.nm} 지수 ${tagOf(mp.st)}`;
+    $('pi').innerHTML = `지수 ${cs[last]==null?'-':cs[last].toLocaleString(undefined,{maximumFractionDigits:1})} (${mp.d1==null?'-':(mp.d1>0?'+':'')+mp.d1+'%'})${mp.prov.length ? ' · ' + mp.prov.join(',') + ' 잠정' : ''} · ` + bandTxt
+      + ` · 보유 ${mp.hold.length}종목 · ${CUR.k+1} / ${D.mp.length} MP${cs.length < n ? ` · <b style="color:#ffa94d">지수 이력 ${cs.length}일이라 ${n}일 밴드가 아직 안 그려집니다</b>` : ''}`;
+  } else {
   const t = ST[r.st];
   $('pt').innerHTML = `${r.n} <span class="sub" style="font-size:13px">${r.c} · ${r.m==='P'?'코스피':'코스닥'} · ${r.s}</span> <span class="tag ${t[1]}">${t[0]}</span>`;
-  const last = cs.length - 1, pbl = pbv[last], bwl = bwv[last];
+  const rrl = ` · 상단까지 ${pc(r.uu)}% · 중심선까지 ${pc(r.md)}% · 하단까지 ${pc(r.dl)}% · 손익비 ${rrTxt(r)}`;
+  const hold = UNLOCK && HOLD[r.c] ? ' · MP ' + HOLD[r.c].map(x => `<span class="mpb">${x.sh} ${x.w.toFixed(1)}%</span>`).join('') : '';
   $('pi').innerHTML = `종가 ${r.px==null?'-':r.px.toLocaleString()} (${r.d1==null?'-':(r.d1>0?'+':'')+r.d1+'%'}) · 시총 ${r.cap==null?'-':r.cap.toLocaleString()+'억'} · `
-    + `${n}일·${k}σ 기준 %B ${pbl==null?'-':pbl.toFixed(1)} · 밴드폭 ${bwl==null?'-':bwl.toFixed(1)}% · 상단 ${up[last]==null?'-':Math.round(up[last]).toLocaleString()} / 중심 ${mid[last]==null?'-':Math.round(mid[last]).toLocaleString()} / 하단 ${lo[last]==null?'-':Math.round(lo[last]).toLocaleString()}`
-    + ` · ${idx+1} / ${LIST.length}`;
+    + bandTxt + rrl + ` · ${idx+1} / ${LIST.length}` + hold;
+  }
   charts.forEach(ch => ch.destroy()); charts = [];
   const grid = {color:'#23262e'}, tick = {color:'#9aa0a6', font:{size:11}};
   const xs = {ticks:{...tick, maxTicksLimit:8, maxRotation:0}, grid};
@@ -415,7 +597,7 @@ function draw() {
     options:{...common, plugins:{...common.plugins, title:{display:true, text:'밴드폭 % (낮을수록 수축)', color:'#9aa0a6', font:{size:11}, align:'start'}}, scales:{x:xs, y:{ticks:tick, grid, beginAtZero:true}}}}));
 }
 
-render();
+mpInit();
 if (location.hash.length === 7) openCode(location.hash.slice(1));
 </script>
 </body>
