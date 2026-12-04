@@ -9,6 +9,8 @@
   밴드폭(%)과 1년 백분위(낮을수록 수축 = 스퀴즈), 스퀴즈 후 상단 돌파, 20일선 기울기, 중심선 대비 이격.
 - 종목을 누르면 docs/bollinger_stock_data/{코드}.json(종가 2년)을 불러와 브라우저에서 기간(N)·σ를 바꿔가며
   가격+밴드 / %B / 밴드폭 차트를 그린다. 날짜 배열은 페이지에 한 번만 둔다.
+- 장중 잠정(2026-12-04 사용자 "당일 잠정가격으로 10시 13시"): live_beat_days.py가 10시 이후 실행 때 main(live)로
+  네이버 등락률을 오늘 한 줄로 붙여 html+json만 커밋한다. 확정은 다음 날 아침 파이프라인 또는 밴드 갱신이 덮어씀.
 - 유니버스: 코스피+코스닥 보통주(스팩/우선주/리츠 제외), 기준일에 가격이 있고 20거래일 이상인 종목.
 파이프라인: run_pipeline.py에서 build_bollinger_breakout.py 다음(재시도 단계 포함), 밴드 갱신 체인에서 build_beat_days 다음.
 """
@@ -72,8 +74,18 @@ def rnd(v):
     return round(float(v), 2)
 
 
-def main():
+def main(live=None):
+    """live = {date YYYYMMDD, ret {코드: 등락률}, ts HH:MM} 이면 오늘 장중 잠정 한 줄을 붙인다(live_beat_days.py, 10시·13시)."""
     df = read_recent_prices(PRICES_PATH, keep_days=KEEP_DAYS)
+    live_on = False
+    if live and live["date"] > df["date"].max():
+        last = df["date"].max()
+        base = df[df["date"] == last]
+        r = base["code"].map(live["ret"]).astype(float)
+        add = base.assign(date=live["date"], close=base["close"].astype(float) * (1 + r))
+        add = add[add["close"].notna() & (add["close"] > 0)]
+        df = pd.concat([df, add], ignore_index=True)
+        live_on = True
     wide = df.pivot_table(index="date", columns="code", values="close", aggfunc="last").sort_index()
     cnt = wide.notna().sum(axis=1)
     while len(cnt) > 1 and cnt.iloc[-1] < 0.9 * cnt.iloc[-20:-1].median():   # 덜 찬 마지막 날은 버림
@@ -153,8 +165,10 @@ def main():
         if fn.endswith(".json") and fn not in keep:
             os.remove(os.path.join(DETAIL_DIR, fn))
 
-    out = {"asof": dates[-1], "dates": dates, "rows": rows, "n": N, "k": K, "sq": SQUEEZE}
-    html = (TEMPLATE.replace("__UPDATED__", datetime.now().strftime("%Y-%m-%d %H:%M")).replace("__ASOF__", dates[-1])
+    label = dates[-1] + (f" 장중 잠정 {live['ts']}" if live_on else "")
+    out = {"asof": dates[-1], "ver": dates[-1] + (live["ts"].replace(":", "") if live_on else "c"),
+           "dates": dates, "rows": rows, "n": N, "k": K, "sq": SQUEEZE}
+    html = (TEMPLATE.replace("__UPDATED__", datetime.now().strftime("%Y-%m-%d %H:%M")).replace("__ASOF__", label)
             .replace("__DATA__", json.dumps(out, ensure_ascii=False, separators=(",", ":"))))
     with open(OUT_PATH, "w", encoding="utf-8") as fh:
         fh.write(html)
@@ -240,6 +254,7 @@ TEMPLATE = r"""<!doctype html>
   <b>밴드폭</b> = (상단 − 하단) / 중심선, <b>폭 백분위</b> = 지금 밴드폭이 최근 1년 중 몇 % 위치인지(낮을수록 수축 = 스퀴즈, 10 이하를 스퀴즈로 표시).
   <b>스퀴즈 후 돌파</b> = 최근 10일 안에 스퀴즈였다가 오늘 상단을 뚫은 종목. <b>연속</b> = 상단 돌파(하단 이탈)가 이어진 거래일 수.
   <b>최근 돌파</b> = 20거래일 안에서 마지막으로 상단을 넘은 날이 며칠 전인지(0 = 오늘).<br>
+  장중(10시·13시)에는 네이버 시세 등락률로 오늘 값을 잠정 반영하고, 확정 종가(다음 날 아침 KRX 또는 밴드 갱신)가 들어오면 자동으로 바뀝니다.<br>
   종가는 수정주가가 아니라서 하루 ±31% 넘게 움직인 날(분할·병합 등)은 그 이전 가격을 비율로 맞춰 이었습니다. 확정 종가가 아직 없는 날은 '기업 밴드 찾기 2 - 갱신용' 시총 변화로 이어 붙인 값입니다.
   종목을 누르면 차트가 열리고, ← → 키(또는 이전/다음 버튼)로 지금 표 순서대로 넘겨 볼 수 있습니다.
 </div>
@@ -332,7 +347,7 @@ $('pn').onchange = $('pk').onchange = () => draw();
 const cache = {};
 function load(code) {
   if (cache[code]) return Promise.resolve(cache[code]);
-  return fetch(`bollinger_stock_data/${code}.json?t=${D.asof}`).then(r => r.json()).then(d => (cache[code] = d));
+  return fetch(`bollinger_stock_data/${code}.json?t=${D.ver}`).then(r => r.json()).then(d => (cache[code] = d));
 }
 function openAt(i) {
   if (i < 0 || i >= LIST.length) return;
