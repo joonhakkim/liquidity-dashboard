@@ -2,7 +2,7 @@
 시장 대비 강한 종목 장중 잠정 반영(작업 스케줄러 'Beat-Days-Live', 평일 09:10·10:00·13:00 - 2026-12-02 사용자 요청).
 네이버 모바일 API 전 종목 등락률로 오늘 한 줄을 붙여 docs/beat_days.html만 다시 만들고 그 파일 하나만 커밋·푸시한다.
 확정은 사용자가 '기업 밴드 찾기 2 - 갱신용'을 올린 뒤 밴드 갱신(build_beat_days 정상 실행)이 덮어쓴다.
-2026-12-04: 10시 이후 실행(10:00·13:00)에는 종목 볼린저 밴드(docs/bollinger_stocks.html + bollinger_stock_data/)도 같이 잠정 반영.
+2026-12-04: 10시 이후 실행(10:00·13:00)에는 종목 볼린저 밴드(docs/bollinger_stocks.html)와 자동 추세선(docs/trendlines.html)도 같이 잠정 반영.
 휴장일·시세 날짜가 오늘이 아니면 아무것도 올리지 않는다.
 """
 import os
@@ -54,6 +54,9 @@ def main():
             import build_bollinger_stocks
             build_bollinger_stocks.main(live)
             rel += BB_REL
+            import build_trendlines
+            build_trendlines.main(live)
+            rel += ["docs/trendlines.html"]
         except BaseException as e:  # noqa: BLE001
             log(f"볼린저 계산 실패: {e}")
     if git("diff", "--quiet", "--", *rel).returncode == 0 and not git("ls-files", "--others", "--exclude-standard", "--", *rel).stdout.strip():
