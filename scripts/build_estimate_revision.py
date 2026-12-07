@@ -207,6 +207,20 @@ def build_summary_row(code, data, sector_map, naver_sector_map, fnguide_map=None
         elif latest_fy2 < 0 and latest_fy3 < 0:
             row["fy3_vs_fy2_growth_label"] = "적자지속"
     row["growth3_mixed_ttm"] = fy2_source == "TTM"
+    # 27·28년 합산 성장률 = 당해(26) → 3년차(28) 2년 누적(2026-12-07 사용자 "27년 28년 합산 성장률").
+    # 연평균(CAGR)은 화면에서 누적값으로 계산해 같이 보여준다. 부호 처리는 위와 같은 원칙.
+    row["fy3_vs_fy1_growth"] = None
+    row["fy3_vs_fy1_growth_label"] = None
+    if latest_fy1 not in (None, 0) and latest_fy3 is not None:
+        if latest_fy1 > 0 and latest_fy3 > 0:
+            row["fy3_vs_fy1_growth"] = round((latest_fy3 / latest_fy1 - 1) * 100, 2)
+        elif latest_fy1 < 0 and latest_fy3 > 0:
+            row["fy3_vs_fy1_growth_label"] = "흑자전환"
+        elif latest_fy1 > 0 and latest_fy3 < 0:
+            row["fy3_vs_fy1_growth_label"] = "적자전환"
+        elif latest_fy1 < 0 and latest_fy3 < 0:
+            row["fy3_vs_fy1_growth_label"] = "적자지속"
+    row["growth13_mixed_ttm"] = fy1_source == "TTM"
 
     # FY1(당해) 대비 FY2(차년도) 성장률 - "추정치가 시간이 지나며 상향/하향됐는지"(위 컬럼들)와는
     # 다른 지표로, "지금 시점에 내년이 올해보다 얼마나 더 좋아질 걸로 보는지"(2026-09-07 요청).
@@ -294,6 +308,8 @@ TEMPLATE = """<!doctype html>
         <option value="growth_asc">{fy1_year}년→{fy2_year}년 성장률 낮은순</option>
         <option value="growth3_desc">{fy2_year}년→{fy3_year}년 성장률 높은순</option>
         <option value="growth3_asc">{fy2_year}년→{fy3_year}년 성장률 낮은순</option>
+        <option value="growth13_desc">{fy1_year}년→{fy3_year}년(2년 합산) 성장률 높은순</option>
+        <option value="growth13_asc">{fy1_year}년→{fy3_year}년(2년 합산) 성장률 낮은순</option>
       </select>
     </label>
     <label>시가총액 최소(억원) <input type="number" id="fMktcapMin" step="100"></label>
@@ -311,6 +327,7 @@ TEMPLATE = """<!doctype html>
       <th>{fy3_year}년 추정치</th><th data-sort="fy3">{fy3_year}년 상향률</th>
       <th>{fy1_year}년&rarr;{fy2_year}년 성장률</th>
       <th>{fy2_year}년&rarr;{fy3_year}년 성장률</th>
+      <th title="{fy1_year}년 대비 {fy3_year}년 2년 누적, 괄호는 연평균">{fy1_year}년&rarr;{fy3_year}년 (2년 합산)</th>
       <th>기준일</th>
     </tr></thead>
     <tbody id="tbody"></tbody>
@@ -343,6 +360,7 @@ function fmtOp(v, source) {{
   if (source === 'FnGuide') return `${{txt}} <span class="ttm-tag">FnGuide</span>`;
   return txt;
 }}
+function cagr(cum) {{ return (Math.sqrt(1 + cum / 100) - 1) * 100; }}
 function fmtPct(v) {{
   if (v === null || v === undefined) return '-';
   const cls = v > 0 ? 'up' : (v < 0 ? 'down' : '');
@@ -370,7 +388,7 @@ function applyFilters() {{
   const fy1key = 'fy1_' + period, fy2key = 'fy2_' + period, fy3key = 'fy3_' + period;
   const [sortField, dir] = sort.split('_');
   const sortKey = sortField === 'fy1' ? fy1key : sortField === 'fy2' ? fy2key : sortField === 'fy3' ? fy3key
-    : sortField === 'growth3' ? 'fy3_vs_fy2_growth' : 'fy2_vs_fy1_growth';
+    : sortField === 'growth3' ? 'fy3_vs_fy2_growth' : sortField === 'growth13' ? 'fy3_vs_fy1_growth' : 'fy2_vs_fy1_growth';
   rows.sort((a, b) => {{
     const av = a[sortKey], bv = b[sortKey];
     if (av === null && bv === null) return 0;
@@ -399,6 +417,7 @@ function applyFilters() {{
       <td>${{fmtPct(r[fy3key])}}</td>
       <td>${{r.fy2_vs_fy1_growth_label ? `<span class="ttm-tag">${{r.fy2_vs_fy1_growth_label}}</span>` : fmtPct(r.fy2_vs_fy1_growth)}}${{r.growth_mixed_ttm && (r.fy2_vs_fy1_growth !== null || r.fy2_vs_fy1_growth_label) ? ' <span class="ttm-tag">TTM포함</span>' : ''}}</td>
       <td>${{r.fy3_vs_fy2_growth_label ? `<span class="ttm-tag">${{r.fy3_vs_fy2_growth_label}}</span>` : fmtPct(r.fy3_vs_fy2_growth)}}${{r.growth3_mixed_ttm && (r.fy3_vs_fy2_growth !== null || r.fy3_vs_fy2_growth_label) ? ' <span class="ttm-tag">TTM포함</span>' : ''}}</td>
+      <td>${{r.fy3_vs_fy1_growth_label ? `<span class="ttm-tag">${{r.fy3_vs_fy1_growth_label}}</span>` : fmtPct(r.fy3_vs_fy1_growth) + (r.fy3_vs_fy1_growth !== null ? ` <span style="color:#6b7280">(연 ${{cagr(r.fy3_vs_fy1_growth).toFixed(1)}}%)</span>` : '')}}${{r.growth13_mixed_ttm && (r.fy3_vs_fy1_growth !== null || r.fy3_vs_fy1_growth_label) ? ' <span class="ttm-tag">TTM포함</span>' : ''}}</td>
       <td>${{r.latest_date}}</td>
     </tr>
   `).join('');
@@ -428,6 +447,8 @@ function downloadExcel() {{
     ["선택기간 " + fy3Label.replace("추정치","") + "상향률(%)"]: r[currentFy3Key],
     "{fy1_year}년→{fy2_year}년 성장률(%)": r.fy2_vs_fy1_growth_label ?? r.fy2_vs_fy1_growth,
     "{fy2_year}년→{fy3_year}년 성장률(%)": r.fy3_vs_fy2_growth_label ?? r.fy3_vs_fy2_growth,
+    "{fy1_year}년→{fy3_year}년 2년 합산 성장률(%)": r.fy3_vs_fy1_growth_label ?? r.fy3_vs_fy1_growth,
+    "{fy1_year}년→{fy3_year}년 연평균 성장률(%)": r.fy3_vs_fy1_growth !== null ? Math.round(cagr(r.fy3_vs_fy1_growth) * 10) / 10 : null,
     "기준일": r.latest_date,
   }}));
   const ws = XLSX.utils.json_to_sheet(data);
