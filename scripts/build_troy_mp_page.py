@@ -944,6 +944,7 @@ def main(portfolio, other_portfolios):
     html = TEMPLATE.format(
         page_name=name,
         nav_html=nav_html,
+        period_css=PERIOD_CSS, period_html=PERIOD_HTML, period_js=PERIOD_JS,
         history_html=history_html,
         xlsx_name=xlsx_name,
         pw_hash=portfolio.get("pw_hash", DEFAULT_PW_HASH),
@@ -1066,6 +1067,168 @@ def render_empty_page(portfolio, nav_html):
         f.write(EMPTY_TEMPLATE.format(page_name=portfolio["name"], nav_html=nav_html))
 
 
+# 기간 조절(2026-12-07 사용자 "MP볼때 기간별 수익률 알 수 있게 조절기능을 넣어달라") - 버튼(1주~시작이후·연초이후)에
+# 더해 양쪽 손잡이 슬라이더와 날짜 입력으로 시작·끝을 마음대로 골라, 그 구간 수익률·BM 대비 초과성과·구간 MDD를 표로
+# 보여준다. 두 템플릿(롱온리·롱숏)이 같이 쓰므로 .format 값으로 끼워 넣는다(그래서 중괄호를 두 번 쓰지 않음).
+# 각 템플릿은 SERIES(첫 번째 = MP)와 BASE_INDEX만 정의하면 된다.
+PERIOD_CSS = """
+  .period-box { max-width:1100px; background:#1a1d24; border-radius:10px; padding:12px 16px; margin-bottom:12px; }
+  .period-top { display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:12px; color:#9aa0a6; }
+  .period-top input[type=date] { background:#0f1115; color:#e6e6e6; border:1px solid #333; border-radius:6px; padding:4px 8px; font-size:12px; color-scheme:dark; }
+  .period-top .span-info { margin-left:auto; color:#c7cbd1; }
+  .dual { position:relative; height:26px; margin:10px 4px 6px 4px; }
+  .dual .track { position:absolute; left:0; right:0; top:11px; height:4px; background:#2a2e37; border-radius:2px; }
+  .dual .fill { position:absolute; top:11px; height:4px; background:#4dabf7; border-radius:2px; }
+  .dual input[type=range] { position:absolute; left:0; top:0; width:100%; height:26px; margin:0; background:transparent;
+    pointer-events:none; -webkit-appearance:none; appearance:none; }
+  .dual input[type=range]::-webkit-slider-runnable-track { background:transparent; }
+  .dual input[type=range]::-webkit-slider-thumb { pointer-events:auto; -webkit-appearance:none; width:14px; height:22px;
+    border-radius:4px; background:#e6e6e6; border:2px solid #4dabf7; cursor:ew-resize; }
+  .dual input[type=range]::-moz-range-thumb { pointer-events:auto; width:12px; height:20px; border-radius:4px;
+    background:#e6e6e6; border:2px solid #4dabf7; cursor:ew-resize; }
+  .dual input[type=range]::-moz-range-track { background:transparent; }
+  table.period-table { width:auto; min-width:520px; margin-top:8px; }
+  table.period-table td, table.period-table th { padding:6px 14px; }
+  table.period-table td:nth-child(2), table.period-table th:nth-child(2) { color:inherit; text-align:right; }
+  .pos { color:#ff6b6b; } .neg { color:#4dabf7; }
+"""
+
+PERIOD_HTML = """
+  <div class="period-box">
+    <div class="period-top">
+      <b style="color:#c7cbd1">기간 조절</b>
+      <input type="date" id="pStart"> ~ <input type="date" id="pEnd">
+      <span>(아래 막대 양쪽 손잡이를 끌어도 됩니다)</span>
+      <span class="span-info" id="pInfo"></span>
+    </div>
+    <div class="dual"><div class="track"></div><div class="fill" id="pFill"></div>
+      <input type="range" id="pS" min="0" value="0" step="1"><input type="range" id="pE" min="0" value="0" step="1"></div>
+    <table class="period-table"><thead><tr><th>구분</th><th>구간 수익률</th><th>MP 초과성과(MP − 이것)</th><th>구간 MDD</th></tr></thead>
+      <tbody id="pBody"></tbody></table>
+  </div>
+"""
+
+PERIOD_JS = """
+// SERIES: [{label, data, color, dash, width}] - 템플릿에서 정의(첫 번째가 MP)
+const RANGE_LABELS = [['1w','1주'],['1m','1개월'],['3m','3개월'],['6m','6개월'],['ytd','연초이후'],['1y','1년'],['all','시작이후']];
+const RANGE_DAYS = { '1w':7, '1m':30, '3m':90, '6m':180, '1y':365 };
+let navChart = null;
+const LAST = dates.length - 1;
+
+function presetStart(range) {
+  if (range === 'all' || dates.length === 0) return 0;
+  if (range === 'ytd') {           // 연초이후 = 작년 마지막 거래일 종가 대비
+    const y = dates[LAST].slice(0, 4);
+    const i = dates.findIndex(d => d.slice(0, 4) === y);
+    return i > 0 ? i - 1 : 0;
+  }
+  const cutoffMs = new Date(dates[LAST]).getTime() - RANGE_DAYS[range] * 86400000;
+  const idx = dates.findIndex(d => new Date(d).getTime() >= cutoffMs);
+  return idx < 0 ? 0 : idx;
+}
+
+function fmtPct(v, unit) {
+  if (v == null || !isFinite(v)) return '<span style="color:#666">N/A</span>';
+  const cls = v > 0 ? 'pos' : (v < 0 ? 'neg' : '');
+  return '<span class="' + cls + '">' + (v > 0 ? '+' : '') + v.toFixed(2) + (unit || '%') + '</span>';
+}
+function firstValid(arr, s, e) { for (let i = s; i <= e; i++) if (arr[i] != null) return i; return -1; }
+function lastValid(arr, s, e) { for (let i = e; i >= s; i--) if (arr[i] != null) return i; return -1; }
+function periodRet(arr, s, e) {
+  const a = firstValid(arr, s, e), b = lastValid(arr, s, e);
+  if (a < 0 || b <= a || !arr[a]) return null;
+  return (arr[b] / arr[a] - 1) * 100;
+}
+function periodMdd(arr, s, e) {
+  let peak = null, mdd = 0;
+  for (let i = s; i <= e; i++) {
+    const v = arr[i]; if (v == null) continue;
+    if (peak == null || v > peak) peak = v;
+    mdd = Math.min(mdd, (v / peak - 1) * 100);
+  }
+  return peak == null ? null : mdd;
+}
+
+function render(s, e, preset) {
+  s = Math.max(0, Math.min(s, LAST)); e = Math.max(0, Math.min(e, LAST));
+  if (e <= s) { if (s >= LAST) s = Math.max(0, LAST - 1); e = Math.min(LAST, s + 1); }
+  const doRebase = !(s === 0 && e === LAST);
+  const yTitle = doRebase ? '구간 시작=100' : '지수(편입일=' + BASE_INDEX + ')';
+  const reb = arr => {
+    const part = arr.slice(s, e + 1);
+    if (!doRebase) return part;
+    const i0 = firstValid(arr, s, e); const base = i0 >= 0 ? arr[i0] : null;
+    return base ? part.map(v => v == null ? null : v / base * 100) : part;
+  };
+  if (navChart) navChart.destroy();
+  navChart = new Chart(document.getElementById('navChart').getContext('2d'), {
+    type: 'line',
+    data: { labels: dates.slice(s, e + 1), datasets: SERIES.map(x => ({
+      label: x.label, data: reb(x.data), borderColor: x.color, backgroundColor: 'transparent', tension: 0.1,
+      pointRadius: 0, borderWidth: x.width || 2, borderDash: x.dash || [] })) },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { labels: { color: '#e6e6e6' } } },
+      scales: {
+        x: { ticks: { color: '#9aa0a6', maxTicksLimit: 12 }, grid: { color: '#23262e' } },
+        y: { title: { display: true, text: yTitle, color: '#9aa0a6' }, ticks: { color: '#9aa0a6' }, grid: { color: '#23262e' } },
+      }
+    }
+  });
+  const pS = document.getElementById('pS'), pE = document.getElementById('pE');
+  pS.value = s; pE.value = e;
+  document.getElementById('pStart').value = dates[s]; document.getElementById('pEnd').value = dates[e];
+  const fill = document.getElementById('pFill');
+  fill.style.left = (LAST ? s / LAST * 100 : 0) + '%'; fill.style.width = (LAST ? (e - s) / LAST * 100 : 100) + '%';
+  document.getElementById('pInfo').textContent = dates[s] + ' 종가 → ' + dates[e] + ' 종가 · ' + (e - s) + '거래일';
+  const mpR = periodRet(SERIES[0].data, s, e);
+  document.getElementById('pBody').innerHTML = SERIES.map((x, k) => {
+    const r = periodRet(x.data, s, e);
+    const ex = k === 0 ? '<span style="color:#666">-</span>' : fmtPct(mpR != null && r != null ? mpR - r : null, '%p');
+    return '<tr><td style="color:' + x.color + '">' + x.label + '</td><td>' + fmtPct(r) + '</td><td>' + ex +
+      '</td><td>' + fmtPct(periodMdd(x.data, s, e)) + '</td></tr>';
+  }).join('');
+  document.querySelectorAll('#chartRangeButtons button').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.range === preset);
+  });
+}
+function renderChart(range) { render(presetStart(range), LAST, range); }
+
+function idxOnOrAfter(d) { const i = dates.findIndex(x => x >= d); return i < 0 ? LAST : i; }
+function idxOnOrBefore(d) { for (let i = LAST; i >= 0; i--) if (dates[i] <= d) return i; return 0; }
+
+function initChart() {
+  if (window.__navChartInited) return;
+  window.__navChartInited = true;
+  const btnWrap = document.getElementById('chartRangeButtons');
+  RANGE_LABELS.forEach(([key, label]) => {
+    const btn = document.createElement('button');
+    btn.textContent = label;
+    btn.dataset.range = key;
+    btn.addEventListener('click', () => renderChart(key));
+    btnWrap.appendChild(btn);
+  });
+  const pS = document.getElementById('pS'), pE = document.getElementById('pE');
+  pS.max = LAST; pE.max = LAST;
+  const ds = document.getElementById('pStart'), de = document.getElementById('pEnd');
+  ds.min = de.min = dates[0]; ds.max = de.max = dates[LAST];
+  let raf = null;
+  const fromSliders = (moved) => {
+    let s = +pS.value, e = +pE.value;
+    if (s >= e) { if (moved === 's') s = Math.max(0, e - 1); else e = Math.min(LAST, s + 1); }
+    if (raf) cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(() => render(s, e, null));
+  };
+  pS.addEventListener('input', () => fromSliders('s'));
+  pE.addEventListener('input', () => fromSliders('e'));
+  ds.addEventListener('change', () => { if (ds.value) render(idxOnOrAfter(ds.value), +pE.value, null); });
+  de.addEventListener('change', () => { if (de.value) render(+pS.value, idxOnOrBefore(de.value), null); });
+  renderChart('all');
+}
+"""
+
+
 TEMPLATE = """<!doctype html>
 <html lang="ko">
 <head>
@@ -1100,6 +1263,7 @@ TEMPLATE = """<!doctype html>
     font-size:12px; padding:5px 12px; border-radius:6px; cursor:pointer; }}
   .chart-range-buttons button:hover {{ border-color:#4dabf7; color:#e6e6e6; }}
   .chart-range-buttons button.active {{ background:#2a3f5f; border-color:#4dabf7; color:#e6e6e6; }}
+{period_css}
   table {{ border-collapse: collapse; width:100%; font-size:13px; }}
   th, td {{ padding:8px 12px; text-align:right; border-bottom:1px solid #23262e; }}
   th:first-child, td:first-child {{ text-align:left; }}
@@ -1158,6 +1322,7 @@ TEMPLATE = """<!doctype html>
   </div>
 
   <div class="chart-range-buttons" id="chartRangeButtons"></div>
+{period_html}
   <div class="chart-wrap"><canvas id="navChart"></canvas></div>
 
   <div class="main-row">
@@ -1210,71 +1375,14 @@ const mpIndex = {mp_json};
 const bmKospiIndex = {bm_kospi_json};
 const bmKosdaqIndex = {bm_kosdaq_json};
 
-// 기간별 차트 보기(2026-09-15 추가) - 1주/1개월/3개월/6개월/1년/시작이후 버튼으로 구간을
-// 골라볼 수 있다. "시작이후" 말고 다른 구간을 고르면 그 구간 첫날을 100으로 다시 리베이스해서
-// (원래 지수는 편입일=10000 기준이라 짧은 구간만 떼어보면 세 선이 거의 평행하게 보여 상대
-// 성과 비교가 어려움) MP·BM의 그 구간 동안 상대 성과를 바로 비교할 수 있게 한다.
-const RANGE_LABELS = [['1w','1주'],['1m','1개월'],['3m','3개월'],['6m','6개월'],['1y','1년'],['all','시작이후']];
-const RANGE_DAYS = {{ '1w':7, '1m':30, '3m':90, '6m':180, '1y':365, 'all':null }};
-let navChart = null;
-
-function sliceStart(range) {{
-  if (range === 'all' || dates.length === 0) return 0;
-  const days = RANGE_DAYS[range];
-  const cutoffMs = new Date(dates[dates.length - 1]).getTime() - days * 86400000;
-  const idx = dates.findIndex(d => new Date(d).getTime() >= cutoffMs);
-  return idx < 0 ? 0 : idx;
-}}
-
-function rebase(series, idx0, doRebase) {{
-  if (!doRebase) return series.slice(idx0);
-  const base = series[idx0];
-  if (!base) return series.slice(idx0);
-  return series.slice(idx0).map(v => v == null ? null : (v / base) * 100);
-}}
-
-function renderChart(range) {{
-  const idx0 = sliceStart(range);
-  const doRebase = range !== 'all';
-  const yTitle = doRebase ? '구간 시작=100' : '지수(편입일={base_index})';
-  if (navChart) navChart.destroy();
-  navChart = new Chart(document.getElementById('navChart').getContext('2d'), {{
-    type: 'line',
-    data: {{
-      labels: dates.slice(idx0),
-      datasets: [
-        {{ label: '{page_name}', data: rebase(mpIndex, idx0, doRebase), borderColor: '#ff8787', backgroundColor: 'transparent', tension: 0.1, pointRadius: 0, borderWidth: 2 }},
-        {{ label: '코스피(BM)', data: rebase(bmKospiIndex, idx0, doRebase), borderColor: '#4dabf7', backgroundColor: 'transparent', tension: 0.1, pointRadius: 0, borderWidth: 2, borderDash: [5,3] }},
-        {{ label: '코스닥(BM)', data: rebase(bmKosdaqIndex, idx0, doRebase), borderColor: '#63e6be', backgroundColor: 'transparent', tension: 0.1, pointRadius: 0, borderWidth: 2, borderDash: [2,3] }},
-      ]
-    }},
-    options: {{
-      responsive: true, maintainAspectRatio: false,
-      plugins: {{ legend: {{ labels: {{ color: '#e6e6e6' }} }} }},
-      scales: {{
-        x: {{ ticks: {{ color: '#9aa0a6', maxTicksLimit: 12 }}, grid: {{ color: '#23262e' }} }},
-        y: {{ title: {{ display: true, text: yTitle, color: '#9aa0a6' }}, ticks: {{ color: '#9aa0a6' }}, grid: {{ color: '#23262e' }} }},
-      }}
-    }}
-  }});
-  document.querySelectorAll('#chartRangeButtons button').forEach(btn => {{
-    btn.classList.toggle('active', btn.dataset.range === range);
-  }});
-}}
-
-function initChart() {{
-  if (window.__navChartInited) return;
-  window.__navChartInited = true;
-  const btnWrap = document.getElementById('chartRangeButtons');
-  RANGE_LABELS.forEach(([key, label]) => {{
-    const btn = document.createElement('button');
-    btn.textContent = label;
-    btn.dataset.range = key;
-    btn.addEventListener('click', () => renderChart(key));
-    btnWrap.appendChild(btn);
-  }});
-  renderChart('all');
-}}
+// 기간 조절 공통 코드는 PERIOD_JS(2026-12-07). 첫 번째 = MP
+const BASE_INDEX = '{base_index}';
+const SERIES = [
+  {{ label: '{page_name}', data: mpIndex, color: '#ff8787', width: 2 }},
+  {{ label: '코스피(BM)', data: bmKospiIndex, color: '#4dabf7', width: 2, dash: [5,3] }},
+  {{ label: '코스닥(BM)', data: bmKosdaqIndex, color: '#63e6be', width: 2, dash: [2,3] }},
+];
+{period_js}
 
 const PW_HASH = "{pw_hash}";
 async function sha256Hex(str) {{
@@ -1528,6 +1636,7 @@ def main_long_short(portfolio, other_portfolios):
     html = TEMPLATE_LS.format(
         page_name=name,
         nav_html=nav_html,
+        period_css=PERIOD_CSS, period_html=PERIOD_HTML, period_js=PERIOD_JS,
         history_html=history_html,
         xlsx_name=xlsx_name,
         pw_hash=portfolio.get("pw_hash", DEFAULT_PW_HASH),
@@ -1606,6 +1715,7 @@ TEMPLATE_LS = """<!doctype html>
     font-size:12px; padding:5px 12px; border-radius:6px; cursor:pointer; }}
   .chart-range-buttons button:hover {{ border-color:#4dabf7; color:#e6e6e6; }}
   .chart-range-buttons button.active {{ background:#2a3f5f; border-color:#4dabf7; color:#e6e6e6; }}
+{period_css}
   table {{ border-collapse: collapse; width:100%; font-size:13px; }}
   th, td {{ padding:8px 12px; text-align:right; border-bottom:1px solid #23262e; }}
   th:first-child, td:first-child {{ text-align:left; }}
@@ -1671,6 +1781,7 @@ TEMPLATE_LS = """<!doctype html>
   </div>
 
   <div class="chart-range-buttons" id="chartRangeButtons"></div>
+{period_html}
   <div class="chart-wrap"><canvas id="navChart"></canvas></div>
 
   <div class="main-row">
@@ -1749,72 +1860,15 @@ const bmKosdaqIndex = {bm_kosdaq_json};
 const bmKospiIndex = {bm_kospi_json};
 const longIndex = {long_json};
 
-// 기간별 차트 보기(2026-09-15 추가, 롱온리 템플릿과 동일 로직) - 시작이후가 아닌 구간을 고르면
-// 그 구간 첫날을 100으로 리베이스해서 MP vs BM 상대 성과를 바로 비교할 수 있게 한다.
-// NET EXPOSURE는 위 배지(badge)로 최신값만 보여주고 차트에서는 뺐다(2026-09-15 사용자 요청 -
-// MP·BM 지수 두 선만 비교하는 게 더 깔끔하다는 판단).
-const RANGE_LABELS = [['1w','1주'],['1m','1개월'],['3m','3개월'],['6m','6개월'],['1y','1년'],['all','시작이후']];
-const RANGE_DAYS = {{ '1w':7, '1m':30, '3m':90, '6m':180, '1y':365, 'all':null }};
-let navChart = null;
-
-function sliceStart(range) {{
-  if (range === 'all' || dates.length === 0) return 0;
-  const days = RANGE_DAYS[range];
-  const cutoffMs = new Date(dates[dates.length - 1]).getTime() - days * 86400000;
-  const idx = dates.findIndex(d => new Date(d).getTime() >= cutoffMs);
-  return idx < 0 ? 0 : idx;
-}}
-
-function rebase(series, idx0, doRebase) {{
-  if (!doRebase) return series.slice(idx0);
-  const base = series[idx0];
-  if (!base) return series.slice(idx0);
-  return series.slice(idx0).map(v => v == null ? null : (v / base) * 100);
-}}
-
-function renderChart(range) {{
-  const idx0 = sliceStart(range);
-  const doRebase = range !== 'all';
-  const yTitle = doRebase ? '구간 시작=100' : '지수(편입일={base_index})';
-  if (navChart) navChart.destroy();
-  navChart = new Chart(document.getElementById('navChart').getContext('2d'), {{
-    type: 'line',
-    data: {{
-      labels: dates.slice(idx0),
-      datasets: [
-        {{ label: '{page_name}', data: rebase(mpIndex, idx0, doRebase), borderColor: '#ff8787', backgroundColor: 'transparent', tension: 0.1, pointRadius: 0, borderWidth: 2, yAxisID: 'y' }},
-        {{ label: '코스닥(BM)', data: rebase(bmKosdaqIndex, idx0, doRebase), borderColor: '#4dabf7', backgroundColor: 'transparent', tension: 0.1, pointRadius: 0, borderWidth: 2, borderDash: [5,3], yAxisID: 'y' }},
-        {{ label: '코스피(참고)', data: rebase(bmKospiIndex, idx0, doRebase), borderColor: '#ffa94d', backgroundColor: 'transparent', tension: 0.1, pointRadius: 0, borderWidth: 1.6, borderDash: [2,3], yAxisID: 'y' }},
-        {{ label: '롱만(숏 제외)', data: rebase(longIndex, idx0, doRebase), borderColor: '#39ff14', backgroundColor: 'transparent', tension: 0.1, pointRadius: 0, borderWidth: 1.6, yAxisID: 'y' }},
-      ]
-    }},
-    options: {{
-      responsive: true, maintainAspectRatio: false,
-      plugins: {{ legend: {{ labels: {{ color: '#e6e6e6' }} }} }},
-      scales: {{
-        x: {{ ticks: {{ color: '#9aa0a6', maxTicksLimit: 12 }}, grid: {{ color: '#23262e' }} }},
-        y: {{ position: 'left', title: {{ display: true, text: yTitle, color: '#9aa0a6' }}, ticks: {{ color: '#9aa0a6' }}, grid: {{ color: '#23262e' }} }},
-      }}
-    }}
-  }});
-  document.querySelectorAll('#chartRangeButtons button').forEach(btn => {{
-    btn.classList.toggle('active', btn.dataset.range === range);
-  }});
-}}
-
-function initChart() {{
-  if (window.__navChartInited) return;
-  window.__navChartInited = true;
-  const btnWrap = document.getElementById('chartRangeButtons');
-  RANGE_LABELS.forEach(([key, label]) => {{
-    const btn = document.createElement('button');
-    btn.textContent = label;
-    btn.dataset.range = key;
-    btn.addEventListener('click', () => renderChart(key));
-    btnWrap.appendChild(btn);
-  }});
-  renderChart('all');
-}}
+// 기간 조절 공통 코드는 PERIOD_JS(2026-12-07). 첫 번째 = MP. NET EXPOSURE는 배지로만(2026-09-15)
+const BASE_INDEX = '{base_index}';
+const SERIES = [
+  {{ label: '{page_name}', data: mpIndex, color: '#ff8787', width: 2 }},
+  {{ label: '코스닥(BM)', data: bmKosdaqIndex, color: '#4dabf7', width: 2, dash: [5,3] }},
+  {{ label: '코스피(참고)', data: bmKospiIndex, color: '#ffa94d', width: 1.6, dash: [2,3] }},
+  {{ label: '롱만(숏 제외)', data: longIndex, color: '#39ff14', width: 1.6 }},
+];
+{period_js}
 
 const PW_HASH = "{pw_hash}";
 async function sha256Hex(str) {{

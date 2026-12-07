@@ -32,6 +32,27 @@
     font-size:12px; padding:5px 12px; border-radius:6px; cursor:pointer; }
   .chart-range-buttons button:hover { border-color:#4dabf7; color:#e6e6e6; }
   .chart-range-buttons button.active { background:#2a3f5f; border-color:#4dabf7; color:#e6e6e6; }
+
+  .period-box { max-width:1100px; background:#1a1d24; border-radius:10px; padding:12px 16px; margin-bottom:12px; }
+  .period-top { display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:12px; color:#9aa0a6; }
+  .period-top input[type=date] { background:#0f1115; color:#e6e6e6; border:1px solid #333; border-radius:6px; padding:4px 8px; font-size:12px; color-scheme:dark; }
+  .period-top .span-info { margin-left:auto; color:#c7cbd1; }
+  .dual { position:relative; height:26px; margin:10px 4px 6px 4px; }
+  .dual .track { position:absolute; left:0; right:0; top:11px; height:4px; background:#2a2e37; border-radius:2px; }
+  .dual .fill { position:absolute; top:11px; height:4px; background:#4dabf7; border-radius:2px; }
+  .dual input[type=range] { position:absolute; left:0; top:0; width:100%; height:26px; margin:0; background:transparent;
+    pointer-events:none; -webkit-appearance:none; appearance:none; }
+  .dual input[type=range]::-webkit-slider-runnable-track { background:transparent; }
+  .dual input[type=range]::-webkit-slider-thumb { pointer-events:auto; -webkit-appearance:none; width:14px; height:22px;
+    border-radius:4px; background:#e6e6e6; border:2px solid #4dabf7; cursor:ew-resize; }
+  .dual input[type=range]::-moz-range-thumb { pointer-events:auto; width:12px; height:20px; border-radius:4px;
+    background:#e6e6e6; border:2px solid #4dabf7; cursor:ew-resize; }
+  .dual input[type=range]::-moz-range-track { background:transparent; }
+  table.period-table { width:auto; min-width:520px; margin-top:8px; }
+  table.period-table td, table.period-table th { padding:6px 14px; }
+  table.period-table td:nth-child(2), table.period-table th:nth-child(2) { color:inherit; text-align:right; }
+  .pos { color:#ff6b6b; } .neg { color:#4dabf7; }
+
   table { border-collapse: collapse; width:100%; font-size:13px; }
   th, td { padding:8px 12px; text-align:right; border-bottom:1px solid #23262e; }
   th:first-child, td:first-child { text-align:left; }
@@ -59,7 +80,7 @@
   <a class="back" href="index.html">&larr; 홈</a>
   <h1>마이 MP 트래커</h1>
   <div class="mp-tabs"><a class="mp-tab" href="troy_mp.html">트로이 MP</a><a class="mp-tab" href="shield_mp.html">쉴드 MP</a><a class="mp-tab" href="kosdaq_long_short_index.html">코스닥 롱숏(지수)</a><a class="mp-tab" href="mingu_mp.html">민구MP</a></div>
-  <div class="updated">최종 갱신: 2026-12-07 16:04 &middot; 편입 시작일 2026-09-15 (=10,000 기준) &middot; 보유 10종목 &middot; 평가금액 합계 806,579,877원</div>
+  <div class="updated">최종 갱신: 2026-12-07 16:06 &middot; 편입 시작일 2026-09-15 (=10,000 기준) &middot; 보유 10종목 &middot; 평가금액 합계 806,579,877원</div>
 
   <div class="badges">
     <div class="badge mp"><div class="label">마이 MP 지수</div><div class="value">8,017.01</div></div>
@@ -90,6 +111,20 @@
   </div>
 
   <div class="chart-range-buttons" id="chartRangeButtons"></div>
+
+  <div class="period-box">
+    <div class="period-top">
+      <b style="color:#c7cbd1">기간 조절</b>
+      <input type="date" id="pStart"> ~ <input type="date" id="pEnd">
+      <span>(아래 막대 양쪽 손잡이를 끌어도 됩니다)</span>
+      <span class="span-info" id="pInfo"></span>
+    </div>
+    <div class="dual"><div class="track"></div><div class="fill" id="pFill"></div>
+      <input type="range" id="pS" min="0" value="0" step="1"><input type="range" id="pE" min="0" value="0" step="1"></div>
+    <table class="period-table"><thead><tr><th>구분</th><th>구간 수익률</th><th>MP 초과성과(MP − 이것)</th><th>구간 MDD</th></tr></thead>
+      <tbody id="pBody"></tbody></table>
+  </div>
+
   <div class="chart-wrap"><canvas id="navChart"></canvas></div>
 
   <div class="main-row">
@@ -688,46 +723,74 @@ const mpIndex = [10000.0, 10051.892, 10207.982, 10369.518, 10626.692, 10660.287,
 const bmKospiIndex = [10000.0, 10136.874, 10133.011, 10402.836, 10574.083, 10589.459, 10684.536, 10396.061, 10367.497, 10318.05, 10519.204, 10568.078, 10473.997, 10266.535, 9997.993, 9633.302, 9106.856, 9066.809, 8380.869, 8552.63, 8703.461, 8378.636, 8654.648, 8350.012, 8374.954, 8252.988, 8507.8, 9072.286, 8959.449, 8647.224, 8840.878, 8523.568, 8576.395, 8123.719, 7634.663, 7573.039, 7905.424, 8110.984, 8061.748, 7982.982, 7696.242, 7497.035, 7646.358, 7752.661, 7348.376, 7104.807, 7553.695, 7088.163, 7108.835, 7417.364, 7878.324, 7974.004, 8070.998, 8326.624, 7909.076, 7882.503];
 const bmKosdaqIndex = [10000.0, 10043.943, 10120.259, 10181.066, 10293.694, 10270.43, 10394.751, 10420.6, 10460.236, 10535.444, 11007.865, 10995.556, 11323.347, 11058.825, 10983.001, 10452.727, 10303.049, 10141.185, 9364.976, 9782.991, 9956.672, 9625.312, 9758.127, 9405.35, 9252.594, 8951.268, 9155.845, 9493.729, 9271.55, 8916.434, 9039.278, 8670.376, 8800.359, 8350.587, 7930.355, 7865.117, 8217.649, 8679.115, 8573.627, 8612.154, 8193.523, 8001.625, 8158.565, 8429.364, 7947.711, 7821.789, 8196.354, 8008.764, 8071.171, 8726.997, 9066.235, 9006.782, 9012.691, 9307.246, 8756.539, 8705.826];
 
-// 기간별 차트 보기(2026-09-15 추가) - 1주/1개월/3개월/6개월/1년/시작이후 버튼으로 구간을
-// 골라볼 수 있다. "시작이후" 말고 다른 구간을 고르면 그 구간 첫날을 100으로 다시 리베이스해서
-// (원래 지수는 편입일=10000 기준이라 짧은 구간만 떼어보면 세 선이 거의 평행하게 보여 상대
-// 성과 비교가 어려움) MP·BM의 그 구간 동안 상대 성과를 바로 비교할 수 있게 한다.
-const RANGE_LABELS = [['1w','1주'],['1m','1개월'],['3m','3개월'],['6m','6개월'],['1y','1년'],['all','시작이후']];
-const RANGE_DAYS = { '1w':7, '1m':30, '3m':90, '6m':180, '1y':365, 'all':null };
-let navChart = null;
+// 기간 조절 공통 코드는 PERIOD_JS(2026-12-07). 첫 번째 = MP
+const BASE_INDEX = '10,000';
+const SERIES = [
+  { label: '마이 MP', data: mpIndex, color: '#ff8787', width: 2 },
+  { label: '코스피(BM)', data: bmKospiIndex, color: '#4dabf7', width: 2, dash: [5,3] },
+  { label: '코스닥(BM)', data: bmKosdaqIndex, color: '#63e6be', width: 2, dash: [2,3] },
+];
 
-function sliceStart(range) {
+// SERIES: [{label, data, color, dash, width}] - 템플릿에서 정의(첫 번째가 MP)
+const RANGE_LABELS = [['1w','1주'],['1m','1개월'],['3m','3개월'],['6m','6개월'],['ytd','연초이후'],['1y','1년'],['all','시작이후']];
+const RANGE_DAYS = { '1w':7, '1m':30, '3m':90, '6m':180, '1y':365 };
+let navChart = null;
+const LAST = dates.length - 1;
+
+function presetStart(range) {
   if (range === 'all' || dates.length === 0) return 0;
-  const days = RANGE_DAYS[range];
-  const cutoffMs = new Date(dates[dates.length - 1]).getTime() - days * 86400000;
+  if (range === 'ytd') {           // 연초이후 = 작년 마지막 거래일 종가 대비
+    const y = dates[LAST].slice(0, 4);
+    const i = dates.findIndex(d => d.slice(0, 4) === y);
+    return i > 0 ? i - 1 : 0;
+  }
+  const cutoffMs = new Date(dates[LAST]).getTime() - RANGE_DAYS[range] * 86400000;
   const idx = dates.findIndex(d => new Date(d).getTime() >= cutoffMs);
   return idx < 0 ? 0 : idx;
 }
 
-function rebase(series, idx0, doRebase) {
-  if (!doRebase) return series.slice(idx0);
-  const base = series[idx0];
-  if (!base) return series.slice(idx0);
-  return series.slice(idx0).map(v => v == null ? null : (v / base) * 100);
+function fmtPct(v, unit) {
+  if (v == null || !isFinite(v)) return '<span style="color:#666">N/A</span>';
+  const cls = v > 0 ? 'pos' : (v < 0 ? 'neg' : '');
+  return '<span class="' + cls + '">' + (v > 0 ? '+' : '') + v.toFixed(2) + (unit || '%') + '</span>';
+}
+function firstValid(arr, s, e) { for (let i = s; i <= e; i++) if (arr[i] != null) return i; return -1; }
+function lastValid(arr, s, e) { for (let i = e; i >= s; i--) if (arr[i] != null) return i; return -1; }
+function periodRet(arr, s, e) {
+  const a = firstValid(arr, s, e), b = lastValid(arr, s, e);
+  if (a < 0 || b <= a || !arr[a]) return null;
+  return (arr[b] / arr[a] - 1) * 100;
+}
+function periodMdd(arr, s, e) {
+  let peak = null, mdd = 0;
+  for (let i = s; i <= e; i++) {
+    const v = arr[i]; if (v == null) continue;
+    if (peak == null || v > peak) peak = v;
+    mdd = Math.min(mdd, (v / peak - 1) * 100);
+  }
+  return peak == null ? null : mdd;
 }
 
-function renderChart(range) {
-  const idx0 = sliceStart(range);
-  const doRebase = range !== 'all';
-  const yTitle = doRebase ? '구간 시작=100' : '지수(편입일=10,000)';
+function render(s, e, preset) {
+  s = Math.max(0, Math.min(s, LAST)); e = Math.max(0, Math.min(e, LAST));
+  if (e <= s) { if (s >= LAST) s = Math.max(0, LAST - 1); e = Math.min(LAST, s + 1); }
+  const doRebase = !(s === 0 && e === LAST);
+  const yTitle = doRebase ? '구간 시작=100' : '지수(편입일=' + BASE_INDEX + ')';
+  const reb = arr => {
+    const part = arr.slice(s, e + 1);
+    if (!doRebase) return part;
+    const i0 = firstValid(arr, s, e); const base = i0 >= 0 ? arr[i0] : null;
+    return base ? part.map(v => v == null ? null : v / base * 100) : part;
+  };
   if (navChart) navChart.destroy();
   navChart = new Chart(document.getElementById('navChart').getContext('2d'), {
     type: 'line',
-    data: {
-      labels: dates.slice(idx0),
-      datasets: [
-        { label: '마이 MP', data: rebase(mpIndex, idx0, doRebase), borderColor: '#ff8787', backgroundColor: 'transparent', tension: 0.1, pointRadius: 0, borderWidth: 2 },
-        { label: '코스피(BM)', data: rebase(bmKospiIndex, idx0, doRebase), borderColor: '#4dabf7', backgroundColor: 'transparent', tension: 0.1, pointRadius: 0, borderWidth: 2, borderDash: [5,3] },
-        { label: '코스닥(BM)', data: rebase(bmKosdaqIndex, idx0, doRebase), borderColor: '#63e6be', backgroundColor: 'transparent', tension: 0.1, pointRadius: 0, borderWidth: 2, borderDash: [2,3] },
-      ]
-    },
+    data: { labels: dates.slice(s, e + 1), datasets: SERIES.map(x => ({
+      label: x.label, data: reb(x.data), borderColor: x.color, backgroundColor: 'transparent', tension: 0.1,
+      pointRadius: 0, borderWidth: x.width || 2, borderDash: x.dash || [] })) },
     options: {
-      responsive: true, maintainAspectRatio: false,
+      responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: { mode: 'index', intersect: false },
       plugins: { legend: { labels: { color: '#e6e6e6' } } },
       scales: {
         x: { ticks: { color: '#9aa0a6', maxTicksLimit: 12 }, grid: { color: '#23262e' } },
@@ -735,10 +798,27 @@ function renderChart(range) {
       }
     }
   });
+  const pS = document.getElementById('pS'), pE = document.getElementById('pE');
+  pS.value = s; pE.value = e;
+  document.getElementById('pStart').value = dates[s]; document.getElementById('pEnd').value = dates[e];
+  const fill = document.getElementById('pFill');
+  fill.style.left = (LAST ? s / LAST * 100 : 0) + '%'; fill.style.width = (LAST ? (e - s) / LAST * 100 : 100) + '%';
+  document.getElementById('pInfo').textContent = dates[s] + ' 종가 → ' + dates[e] + ' 종가 · ' + (e - s) + '거래일';
+  const mpR = periodRet(SERIES[0].data, s, e);
+  document.getElementById('pBody').innerHTML = SERIES.map((x, k) => {
+    const r = periodRet(x.data, s, e);
+    const ex = k === 0 ? '<span style="color:#666">-</span>' : fmtPct(mpR != null && r != null ? mpR - r : null, '%p');
+    return '<tr><td style="color:' + x.color + '">' + x.label + '</td><td>' + fmtPct(r) + '</td><td>' + ex +
+      '</td><td>' + fmtPct(periodMdd(x.data, s, e)) + '</td></tr>';
+  }).join('');
   document.querySelectorAll('#chartRangeButtons button').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.range === range);
+    btn.classList.toggle('active', btn.dataset.range === preset);
   });
 }
+function renderChart(range) { render(presetStart(range), LAST, range); }
+
+function idxOnOrAfter(d) { const i = dates.findIndex(x => x >= d); return i < 0 ? LAST : i; }
+function idxOnOrBefore(d) { for (let i = LAST; i >= 0; i--) if (dates[i] <= d) return i; return 0; }
 
 function initChart() {
   if (window.__navChartInited) return;
@@ -751,8 +831,24 @@ function initChart() {
     btn.addEventListener('click', () => renderChart(key));
     btnWrap.appendChild(btn);
   });
+  const pS = document.getElementById('pS'), pE = document.getElementById('pE');
+  pS.max = LAST; pE.max = LAST;
+  const ds = document.getElementById('pStart'), de = document.getElementById('pEnd');
+  ds.min = de.min = dates[0]; ds.max = de.max = dates[LAST];
+  let raf = null;
+  const fromSliders = (moved) => {
+    let s = +pS.value, e = +pE.value;
+    if (s >= e) { if (moved === 's') s = Math.max(0, e - 1); else e = Math.min(LAST, s + 1); }
+    if (raf) cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(() => render(s, e, null));
+  };
+  pS.addEventListener('input', () => fromSliders('s'));
+  pE.addEventListener('input', () => fromSliders('e'));
+  ds.addEventListener('change', () => { if (ds.value) render(idxOnOrAfter(ds.value), +pE.value, null); });
+  de.addEventListener('change', () => { if (de.value) render(+pS.value, idxOnOrBefore(de.value), null); });
   renderChart('all');
 }
+
 
 const PW_HASH = "f7c80e84aca1584a8596bbdc541ecb3c64758b7f567e4d2e1bf41433da34c7e9";
 async function sha256Hex(str) {
