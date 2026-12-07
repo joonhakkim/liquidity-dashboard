@@ -913,3 +913,15 @@
 2026-12-04,mingu_mp,exit,헥토파이낸셜,234340,,,2026-12-04T20:06:39.476000
 2026-12-07,troy_mp,reduce_pct,코세스,089890,2.0,,
 2026-12-07,troy_mp,new_entry_pct,카페24,042000,2.0,,
+2026-12-04,kosdaq_long_short_index,reduce_pct,제우스,079370,3.0,,2026-12-07T15:50:16.155860
+2026-12-04,kosdaq_long_short_index,reduce_pct,로보티즈,108490,1.0,,2026-12-07T15:50:16.155860
+2026-12-04,kosdaq_long_short_index,exit,삼현,437730,,,2026-12-07T15:50:16.155860
+2026-12-04,kosdaq_long_short_index,increase_pct,동국제약,086450,4.0,,2026-12-07T15:50:16.155860
+2026-12-04,kosdaq_long_short_index,exit,파마리서치,214450,,,2026-12-07T15:50:16.155860
+2026-12-04,kosdaq_long_short_index,increase_pct,CJ ENM,035760,3.0,,2026-12-07T15:50:16.155860
+2026-12-04,kosdaq_long_short_index,increase_pct,와이지-원,019210,1.0,,2026-12-07T15:50:16.155860
+2026-12-04,kosdaq_long_short_index,increase_pct,아이티센글로벌,124500,2.0,,2026-12-07T15:50:16.155860
+2026-12-04,shield_mp,exit,파마리서치,214450,,,2026-12-07T15:50:16.199865
+2026-12-04,shield_mp,increase_pct,동국제약,086450,5.0,,2026-12-07T15:50:16.199865
+2026-12-04,shield_mp,increase_pct,에이피알,278470,4.0,,2026-12-07T15:50:16.199865
+2026-12-04,shield_mp,increase_pct,CJ ENM,035760,6.0,,2026-12-07T15:50:16.199865
