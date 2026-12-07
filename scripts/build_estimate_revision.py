@@ -65,7 +65,7 @@ def process_sheet(ws):
 
     results = {}
     for code, start, end in blocks:
-        mktcap_idx = ttm_idx = nfy1_idx = nfy2_idx = None
+        mktcap_idx = ttm_idx = nfy1_idx = nfy2_idx = nfy3_idx = None
         for k in range(start, end):
             item = row_items[k]
             base = row_basedate[k]
@@ -78,19 +78,22 @@ def process_sheet(ws):
                     nfy1_idx = k
                 elif base == "NFY2":
                     nfy2_idx = k
+                elif base == "NFY3":   # 3년차(지금 2028년) - 2026-12-07 갱신용 파일에 추가됨, 그 날부터 쌓임
+                    nfy3_idx = k
 
         # 신형 파일 전용 - NFY1/NFY2 둘 다 없는(구형 분기형) 종목은 건너뛴다.
         if mktcap_idx is None or (nfy1_idx is None and nfy2_idx is None):
             continue
 
         name = row_names[start] if start < len(row_names) else code
-        series_dates, series_mktcap, series_fy1, series_fy2, series_ttm = [], [], [], [], []
+        series_dates, series_mktcap, series_fy1, series_fy2, series_fy3, series_ttm = [], [], [], [], [], []
         for row_vals, d in zip(data_rows, dates):
             mktcap = row_vals[mktcap_idx]
             if mktcap is None:
                 continue
             fy1 = row_vals[nfy1_idx] if nfy1_idx is not None else None
             fy2 = row_vals[nfy2_idx] if nfy2_idx is not None else None
+            fy3 = row_vals[nfy3_idx] if nfy3_idx is not None else None
             ttm = row_vals[ttm_idx] if ttm_idx is not None else None
             if fy1 is None and fy2 is None and ttm is None:
                 continue
@@ -98,12 +101,13 @@ def process_sheet(ws):
             series_mktcap.append(mktcap)
             series_fy1.append(fy1)
             series_fy2.append(fy2)
+            series_fy3.append(fy3)
             series_ttm.append(ttm)
 
         if not series_dates:
             continue
         results[code] = {"name": name, "dates": series_dates, "mktcap": series_mktcap,
-                          "fy1": series_fy1, "fy2": series_fy2, "ttm": series_ttm}
+                          "fy1": series_fy1, "fy2": series_fy2, "fy3": series_fy3, "ttm": series_ttm}
     return results
 
 
@@ -161,6 +165,16 @@ def build_summary_row(code, data, sector_map, naver_sector_map, fnguide_map=None
         fy2_source = "TTM"
         fy2_series = ttm
 
+    # 3년차(NFY3, 지금 2028년) - 2026-12-07 사용자 "28년 추정치도 들어와 있을 거 ... 28년도 추가해주라".
+    # 갱신용 파일에만 있어서 2026-12-02부터 쌓인다(1주·1개월 상향률은 그만큼 쌓여야 나옴). 3년 뒤 추정치는
+    # 실적이 없어서 TTM으로 대신하지 않는다(엉뚱한 비교가 됨) - 없으면 FnGuide, 그것도 없으면 빈칸.
+    fy3 = data.get("fy3") or [None] * len(dates)
+    latest_fy3 = fy3[-1]
+    fy3_source = "FY" if latest_fy3 is not None else None
+    if latest_fy3 is None and (this_year + 2) in fng:
+        latest_fy3 = fng[this_year + 2] / 1000
+        fy3_source = "FnGuide"
+
     if latest_fy1 is None and latest_fy2 is None:
         return None
 
@@ -173,11 +187,26 @@ def build_summary_row(code, data, sector_map, naver_sector_map, fnguide_map=None
         "mktcap": round(mktcap[-1], 0) if mktcap[-1] is not None else None,
         "fy1": round(latest_fy1, 0) if latest_fy1 is not None else None,
         "fy2": round(latest_fy2, 0) if latest_fy2 is not None else None,
-        "fy1_source": fy1_source, "fy2_source": fy2_source,
+        "fy3": round(latest_fy3, 0) if latest_fy3 is not None else None,
+        "fy1_source": fy1_source, "fy2_source": fy2_source, "fy3_source": fy3_source,
     }
     for key, back, _ in LOOKBACKS:
         row[f"fy1_{key}"] = pct_change(fy1_series, back)
         row[f"fy2_{key}"] = pct_change(fy2_series, back)
+        row[f"fy3_{key}"] = pct_change(fy3, back)
+    # 차년→3년차 성장률(27→28), 부호 처리는 아래 FY1→FY2와 같은 원칙
+    row["fy3_vs_fy2_growth"] = None
+    row["fy3_vs_fy2_growth_label"] = None
+    if latest_fy2 not in (None, 0) and latest_fy3 is not None:
+        if latest_fy2 > 0 and latest_fy3 > 0:
+            row["fy3_vs_fy2_growth"] = round((latest_fy3 / latest_fy2 - 1) * 100, 2)
+        elif latest_fy2 < 0 and latest_fy3 > 0:
+            row["fy3_vs_fy2_growth_label"] = "흑자전환"
+        elif latest_fy2 > 0 and latest_fy3 < 0:
+            row["fy3_vs_fy2_growth_label"] = "적자전환"
+        elif latest_fy2 < 0 and latest_fy3 < 0:
+            row["fy3_vs_fy2_growth_label"] = "적자지속"
+    row["growth3_mixed_ttm"] = fy2_source == "TTM"
 
     # FY1(당해) 대비 FY2(차년도) 성장률 - "추정치가 시간이 지나며 상향/하향됐는지"(위 컬럼들)와는
     # 다른 지표로, "지금 시점에 내년이 올해보다 얼마나 더 좋아질 걸로 보는지"(2026-09-07 요청).
@@ -241,7 +270,7 @@ TEMPLATE = """<!doctype html>
   <a class="back" href="index.html">&larr; 홈</a>
   <h1>이익추정치 상향 트래커</h1>
   <div class="updated">최종 갱신: {updated_at} &middot; 원본 파일 기준일 {src_mtime} &middot; {n_stocks}종목 &middot;
-    당해({fy1_year}년)/차년({fy2_year}년) 영업이익 추정치 - 매일 갱신되는 컨센서스 값 그대로, 회계연도 스위칭 없음</div>
+    당해({fy1_year}년)/차년({fy2_year}년)/3년차({fy3_year}년) 영업이익 추정치 - 매일 갱신되는 컨센서스 값 그대로, 회계연도 스위칭 없음</div>
 
   <div class="filters">
     <label>검색 <input type="text" id="fSearch" placeholder="종목명/코드"></label>
@@ -259,8 +288,12 @@ TEMPLATE = """<!doctype html>
         <option value="fy2_desc">{fy2_year}년 상향률 높은순</option>
         <option value="fy1_asc">{fy1_year}년 하향률 큰순</option>
         <option value="fy2_asc">{fy2_year}년 하향률 큰순</option>
+        <option value="fy3_desc">{fy3_year}년 상향률 높은순</option>
+        <option value="fy3_asc">{fy3_year}년 하향률 큰순</option>
         <option value="growth_desc">{fy1_year}년→{fy2_year}년 성장률 높은순</option>
         <option value="growth_asc">{fy1_year}년→{fy2_year}년 성장률 낮은순</option>
+        <option value="growth3_desc">{fy2_year}년→{fy3_year}년 성장률 높은순</option>
+        <option value="growth3_asc">{fy2_year}년→{fy3_year}년 성장률 낮은순</option>
       </select>
     </label>
     <label>시가총액 최소(억원) <input type="number" id="fMktcapMin" step="100"></label>
@@ -275,7 +308,9 @@ TEMPLATE = """<!doctype html>
       <th>종목명</th><th>코드</th><th>섹터</th><th>시가총액</th>
       <th>{fy1_year}년 추정치</th><th data-sort="fy1">{fy1_year}년 상향률</th>
       <th>{fy2_year}년 추정치</th><th data-sort="fy2">{fy2_year}년 상향률</th>
+      <th>{fy3_year}년 추정치</th><th data-sort="fy3">{fy3_year}년 상향률</th>
       <th>{fy1_year}년&rarr;{fy2_year}년 성장률</th>
+      <th>{fy2_year}년&rarr;{fy3_year}년 성장률</th>
       <th>기준일</th>
     </tr></thead>
     <tbody id="tbody"></tbody>
@@ -283,6 +318,7 @@ TEMPLATE = """<!doctype html>
   </div>
   <div class="hint">상향률 = (최신값 / N거래일 전 값 - 1) x 100. 데이터가 그만큼 안 쌓인 종목은 "-"로 표시됩니다.
     <span class="ttm-tag">TTM</span> 표시는 해당 연도 컨센서스 자체가 없어서 최근 12개월 실적(TTM)으로 대신 비교했다는 뜻입니다.
+    {fy3_year}년(3년차) 추정치는 {fy3_start}부터 쌓기 시작해서 1주·1개월 상향률은 그만큼 데이터가 쌓인 뒤부터 나옵니다. 3년 뒤라 TTM으로 대신하지 않습니다.
     {fy1_year}년&rarr;{fy2_year}년 성장률은 "지금 시점 컨센서스로 내년이 올해보다 얼마나 좋아질 것으로 보는지"이고, 위 상향률(추정치가 최근 얼마나 바뀌었는지)과는 다른 지표입니다.
     <span class="ttm-tag">흑자전환</span>/<span class="ttm-tag">적자전환</span>/<span class="ttm-tag">적자지속</span> 표시는 두 해 중 하나라도 적자라 단순 비율(%)이 부호 때문에 실제와 반대로 보일 수 있어서(예: 적자→흑자 전환인데 계산상 "-150%"처럼 나옴) 숫자 대신 상태로 표시합니다.</div>
 
@@ -315,7 +351,7 @@ function fmtPct(v) {{
 }}
 
 let currentRows = [];   // applyFilters()가 마지막으로 그린 행 순서 그대로(현재 정렬/필터 반영) - 다운로드가 이걸 그대로 씀
-let currentFy1Key = 'fy1_1w', currentFy2Key = 'fy2_1w';
+let currentFy1Key = 'fy1_1w', currentFy2Key = 'fy2_1w', currentFy3Key = 'fy3_1w';
 
 function applyFilters() {{
   const search = document.getElementById('fSearch').value.trim().toLowerCase();
@@ -331,9 +367,10 @@ function applyFilters() {{
     return true;
   }});
 
-  const fy1key = 'fy1_' + period, fy2key = 'fy2_' + period;
+  const fy1key = 'fy1_' + period, fy2key = 'fy2_' + period, fy3key = 'fy3_' + period;
   const [sortField, dir] = sort.split('_');
-  const sortKey = sortField === 'fy1' ? fy1key : sortField === 'fy2' ? fy2key : 'fy2_vs_fy1_growth';
+  const sortKey = sortField === 'fy1' ? fy1key : sortField === 'fy2' ? fy2key : sortField === 'fy3' ? fy3key
+    : sortField === 'growth3' ? 'fy3_vs_fy2_growth' : 'fy2_vs_fy1_growth';
   rows.sort((a, b) => {{
     const av = a[sortKey], bv = b[sortKey];
     if (av === null && bv === null) return 0;
@@ -345,6 +382,7 @@ function applyFilters() {{
   currentRows = rows;
   currentFy1Key = fy1key;
   currentFy2Key = fy2key;
+  currentFy3Key = fy3key;
 
   const tbody = document.getElementById('tbody');
   tbody.innerHTML = rows.map(r => `
@@ -357,7 +395,10 @@ function applyFilters() {{
       <td>${{fmtPct(r[fy1key])}}</td>
       <td>${{fmtOp(r.fy2, r.fy2_source)}}</td>
       <td>${{fmtPct(r[fy2key])}}</td>
+      <td>${{fmtOp(r.fy3, r.fy3_source)}}</td>
+      <td>${{fmtPct(r[fy3key])}}</td>
       <td>${{r.fy2_vs_fy1_growth_label ? `<span class="ttm-tag">${{r.fy2_vs_fy1_growth_label}}</span>` : fmtPct(r.fy2_vs_fy1_growth)}}${{r.growth_mixed_ttm && (r.fy2_vs_fy1_growth !== null || r.fy2_vs_fy1_growth_label) ? ' <span class="ttm-tag">TTM포함</span>' : ''}}</td>
+      <td>${{r.fy3_vs_fy2_growth_label ? `<span class="ttm-tag">${{r.fy3_vs_fy2_growth_label}}</span>` : fmtPct(r.fy3_vs_fy2_growth)}}${{r.growth3_mixed_ttm && (r.fy3_vs_fy2_growth !== null || r.fy3_vs_fy2_growth_label) ? ' <span class="ttm-tag">TTM포함</span>' : ''}}</td>
       <td>${{r.latest_date}}</td>
     </tr>
   `).join('');
@@ -368,7 +409,7 @@ function applyFilters() {{
 function downloadExcel() {{
   const n = parseInt(document.getElementById('fDownloadN').value, 10) || currentRows.length;
   const slice = currentRows.slice(0, n);
-  const fy1Label = "{fy1_year}년 추정치", fy2Label = "{fy2_year}년 추정치";
+  const fy1Label = "{fy1_year}년 추정치", fy2Label = "{fy2_year}년 추정치", fy3Label = "{fy3_year}년 추정치";
   const data = slice.map((r, i) => ({{
     "순위": i + 1,
     "종목명": r.name,
@@ -382,13 +423,17 @@ function downloadExcel() {{
     [fy2Label + "(억원)"]: r.fy2 !== null ? Math.round(r.fy2 / 1e5) : null,
     [fy2Label + " 소스"]: r.fy2_source,
     ["선택기간 " + fy2Label.replace("추정치","") + "상향률(%)"]: r[currentFy2Key],
+    [fy3Label + "(억원)"]: r.fy3 !== null ? Math.round(r.fy3 / 1e5) : null,
+    [fy3Label + " 소스"]: r.fy3_source,
+    ["선택기간 " + fy3Label.replace("추정치","") + "상향률(%)"]: r[currentFy3Key],
     "{fy1_year}년→{fy2_year}년 성장률(%)": r.fy2_vs_fy1_growth_label ?? r.fy2_vs_fy1_growth,
+    "{fy2_year}년→{fy3_year}년 성장률(%)": r.fy3_vs_fy2_growth_label ?? r.fy3_vs_fy2_growth,
     "기준일": r.latest_date,
   }}));
   const ws = XLSX.utils.json_to_sheet(data);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "이익추정치상향");
-  XLSX.writeFile(wb, `이익추정치상향_상위${{n}}_{fy1_year}_{fy2_year}.xlsx`);
+  XLSX.writeFile(wb, `이익추정치상향_상위${{n}}_{fy1_year}_{fy3_year}.xlsx`);
 }}
 document.getElementById('downloadBtn').addEventListener('click', downloadExcel);
 
@@ -461,6 +506,9 @@ def main():
     # 연초 경계에서도 어긋나지 않음).
     fy1_year = int(latest_overall[:4]) if latest_overall else datetime.now().year
     fy2_year = fy1_year + 1
+    fy3_year = fy1_year + 2
+    # 3년차 추정치가 처음 들어온 날(화면 안내용)
+    fy3_start = min((d for data in all_results.values() for d, v in zip(data["dates"], data.get("fy3", [])) if v is not None), default="-")
 
     src_mtime = datetime.fromtimestamp(os.path.getmtime(wb_path)).strftime("%Y-%m-%d %H:%M")
     html = TEMPLATE.format(
@@ -469,6 +517,8 @@ def main():
         n_stocks=len(rows),
         fy1_year=fy1_year,
         fy2_year=fy2_year,
+        fy3_year=fy3_year,
+        fy3_start=fy3_start,
         rows_json=json.dumps(rows, ensure_ascii=False),
     )
     os.makedirs(DOCS_DIR, exist_ok=True)

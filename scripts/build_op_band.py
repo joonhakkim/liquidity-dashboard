@@ -129,6 +129,41 @@ def _col_keys(head):
     return [(codes[k], items[k], bases[k] if k < len(bases) else None) for k in range(1, len(codes))]
 
 
+def _add_new_columns(sh, uhead, ukeys):
+    """갱신용 파일에만 있는 열(예: 2026-12-07 추가된 NFY3 = 3년차 추정치)을 store에 새 열로 끼워 넣는다.
+    같은 종목 블록 바로 뒤에 넣어서 detect_blocks(코드 연속 구간)가 한 블록으로 읽게 한다. 본 파일에 없던
+    열이라 과거 날짜는 빈칸(NaN)이고, 갱신용 파일이 들어올 때마다 그 날짜부터 쌓인다. 추가한 열 수를 돌려준다."""
+    import numpy as np
+    keys = _col_keys(sh["head"])
+    have = set(keys)
+    last_pos = {}
+    for i, k in enumerate(keys):
+        if k[0]:
+            last_pos[k[0]] = i
+    ins = {}
+    for ui, k in enumerate(ukeys):
+        if k[0] and k not in have and k[0] in last_pos:
+            ins.setdefault(last_pos[k[0]], []).append(ui)
+            have.add(k)
+    if not ins:
+        return 0
+    order = []   # ("o", store 열) / ("n", 갱신용 열)
+    for i in range(len(keys)):
+        order.append(("o", i))
+        order += [("n", ui) for ui in ins.get(i, [])]
+    old_idx = np.array([v for t, v in order if t == "o"])
+    new_pos = np.array([j for j, (t, _) in enumerate(order) if t == "o"])
+    mat = np.full((sh["mat"].shape[0], len(order)), np.nan)
+    mat[:, new_pos] = sh["mat"][:, old_idx]
+    head = []
+    for r, h in enumerate(sh["head"]):
+        uh = uhead[r]
+        cell = lambda row, c: row[c] if c < len(row) else None  # noqa: E731
+        head.append((cell(h, 0),) + tuple(cell(h, v + 1) if t == "o" else cell(uh, v + 1) for t, v in order))
+    sh["head"], sh["mat"] = head, mat
+    return sum(len(v) for v in ins.values())
+
+
 def _merge_update(store, upd_path):
     """갱신용 파일 날짜 행을 store에 덮어쓰기/추가. 빈칸은 기존 값을 지우지 않는다."""
     import numpy as np
@@ -138,6 +173,9 @@ def _merge_update(store, upd_path):
         head, dates, mat = _read_sheet_arrays(wb[sn])
         ukeys = _col_keys(head)
         for sh in store["sheets"].values():
+            n_new = _add_new_columns(sh, head, ukeys)
+            if n_new:
+                print(f"갱신용 파일에만 있는 열 {n_new}개 새로 추가(예: NFY3)")
             pos = {k: i for i, k in enumerate(_col_keys(sh["head"]))}
             pairs = [(ui, pos[k]) for ui, k in enumerate(ukeys) if k[0] and k in pos]
             if not pairs:
