@@ -166,6 +166,13 @@ def main():
             print(f"  엑셀 지주사 이름 매칭 실패: {nm}")
 
     names = snap["name"].to_dict()
+    # PBR용 최근 자본총계(연결 우선, 비지배지분 포함 - PBR 밴드 페이지와 같은 값, fetch_equity_dart.py)
+    eq_latest = {}
+    eqp = os.path.join(CACHE, "equity_dart.pkl")
+    if os.path.exists(eqp):
+        for (c, per), v in pd.read_pickle(eqp)["eq"].items():
+            if v and v > 0 and (c not in eq_latest or per > eq_latest[c][0]):
+                eq_latest[c] = (per, float(v))
     out, unmatched = [], []
     for code, rec in dart.items():
         own_mc = cur_mktcap(code)
@@ -218,6 +225,8 @@ def main():
         out.append({"code": code, "name": nm, "market": snap.at[code, "market"] if code in snap.index else "",
                     "mktcap": own_mc, "price": own_mc / own_sh, "L": L, "unl_book": unl_book, "lo": lo, "hi": hi,
                     "other": other, "other_src": "엑셀(07.14)" if in_sheet else "", "tags": tags,
+                    "equity": round(eq_latest[code][1]) if code in eq_latest else None,
+                    "eq_period": eq_latest[code][0] if code in eq_latest else None,
                     "period": rec.get("period"), "rcept_no": rec.get("rcept_no"),
                     "subs": sorted(subs, key=lambda s: -s["value"])})
 
@@ -255,7 +264,9 @@ def main():
         rows_csv.append({"code": r["code"], "name": r["name"], "mktcap_억": round(r["mktcap"] / 1e8), "상장지분가치_억": round(r["L"] / 1e8),
                          "시총/지분가치": round((r["mktcap"] - r["other"]) / r["L"], 3) if r["L"] else None,
                          "하단가": round(r["price"] * lo_mc / r["mktcap"]), "상단가": round(r["price"] * hi_mc / r["mktcap"]),
-                         "판정": "밴드 상단" if r["mktcap"] > (lo_mc + hi_mc) / 2 else "밴드 하단", "구분": "/".join(r["tags"])})
+                         "판정": "밴드 상단" if r["mktcap"] > (lo_mc + hi_mc) / 2 else "밴드 하단", "구분": "/".join(r["tags"]),
+                         "할인율": round(1 - r["mktcap"] / (r["L"] + r["other"]), 3) if r["L"] + r["other"] > 0 else None,
+                         "PBR": round(r["mktcap"] / r["equity"], 2) if r.get("equity") else None})
     pd.DataFrame(rows_csv).to_csv(SUMMARY, index=False, encoding="utf-8-sig")
 
     payload = {"rows": [{k: (round(v) if isinstance(v, float) and k in ("mktcap", "L", "unl_book", "other") else v)
@@ -328,6 +339,8 @@ TEMPLATE = r"""<!doctype html>
   <b>밴드 하단 시총</b> = 상장 지분가치 × 하단 비율(기본 25%) + 지분외 가치, <b>밴드 상단 시총</b> = 상장 지분가치 × 상단 비율(기본 50%) + 지분외 가치.
   밴드 가격 = 현재가 × 밴드 시총 ÷ 현재 시총. 현재가가 하단·상단 가격의 가운데보다 위면 <b>밴드 상단</b>, 아니면 <b>밴드 하단</b>.<br>
   <b>시총/지분가치</b> = (시총 − 지분외 가치) ÷ 상장 지분가치. 25%면 하단, 50%면 상단 선에 있다는 뜻입니다. <b>밴드 위치</b>는 하단=0%, 상단=100%.<br>
+  <b>할인율</b> = 1 − 시총 ÷ 순자산가치(NAV), NAV = 상장 지분가치 + 지분외 가치(체크하면 비상장 출자 장부가 포함). 플러스면 NAV보다 싸게(할인), 마이너스면 비싸게(할증) 거래.
+  <b>PBR</b> = 시총 ÷ 최근 공시 자본총계(연결 우선, 비지배지분 포함 - PBR 밴드 페이지와 같은 값).<br>
   엑셀에 있던 21개 지주사는 엑셀의 밴드 비율·지분외 가치(07.14 입력값)를 그대로 씁니다(태그 '엑셀'). 나머지는 지분외 가치 0
   (아래 체크하면 비상장 출자분 장부가를 지분외 가치로 넣음). '지주사'는 엑셀 목록 + 이름에 홀딩스·지주가 들어간 회사 + 지주회사 체제 그룹 지배회사(한국앤컴퍼니·한미사이언스·코오롱 등)이고,
   자회사가 대부분 비상장인 곳(금융지주 등, 상장 지분가치가 시총의 15% 미만)은 밴드를 잡을 수 없어 뺐습니다. '지분가치 큰 일반 회사'는 지주사가 아니지만
@@ -380,11 +393,14 @@ function params(r) {
   const h = r.hist.filter(v => v != null && isFinite(v));
   let pctl = null;
   if (h.length > 20 && ratio != null) pctl = h.filter(v => v <= ratio).length / h.length * 100;
-  return {lo, hi, other, loMc, hiMc, loP, hiP, ratio, pos, st, pctl, upLo: (loP / r.price - 1) * 100, upHi: (hiP / r.price - 1) * 100};
+  const nav = r.L + other;
+  const disc = nav > 0 ? (1 - r.mktcap / nav) * 100 : null;
+  const pbr = r.equity ? r.mktcap / r.equity : null;
+  return {lo, hi, other, loMc, hiMc, loP, hiP, ratio, pos, st, pctl, nav, disc, pbr, upLo: (loP / r.price - 1) * 100, upHi: (hiP / r.price - 1) * 100};
 }
 
 const COLS = [
-  ['name','종목','l'], ['mktcap','시총(억)'], ['L','상장 지분가치(억)'], ['other','지분외 가치(억)'], ['ratio','시총/지분가치'],
+  ['name','종목','l'], ['mktcap','시총(억)'], ['L','상장 지분가치(억)'], ['other','지분외 가치(억)'], ['disc','할인율'], ['pbr','PBR'], ['ratio','시총/지분가치'],
   ['pctl','3년 백분위'], ['pos','밴드 위치'], ['price','현재가'], ['loP','하단가'], ['hiP','상단가'], ['upHi','상단가까지'], ['upLo','하단가까지'], ['st','판정'], ['n','상장 출자']
 ];
 
@@ -400,7 +416,7 @@ function render() {
     return sortDir * (va - vb);
   });
   document.querySelector('#tbl thead').innerHTML = '<tr>' + COLS.map(([k, t, c]) => `<th class="${c || ''} ${k === sortK ? 'sorted' : ''}" data-k="${k}">${t}${k === sortK ? (sortDir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('') + '</tr>';
-  document.querySelectorAll('#tbl th').forEach(th => th.onclick = () => { const k = th.dataset.k; if (k === sortK) sortDir = -sortDir; else { sortK = k; sortDir = (k === 'name' || k === 'ratio' || k === 'pctl' || k === 'pos') ? 1 : -1; } render(); });
+  document.querySelectorAll('#tbl th').forEach(th => th.onclick = () => { const k = th.dataset.k; if (k === sortK) sortDir = -sortDir; else { sortK = k; sortDir = (k === 'name' || k === 'ratio' || k === 'pctl' || k === 'pos' || k === 'pbr') ? 1 : -1; } render(); });
   document.querySelector('#tbl tbody').innerHTML = rows.map(x => {
     const r = x.r;
     const lo = x.lo * 100, hi = x.hi * 100, cur = x.ratio == null ? null : x.ratio * 100;
@@ -408,6 +424,7 @@ function render() {
     const bar = cur == null ? '' : `<span class="bar"><span class="band" style="left:${lo / scale * 100}%;width:${(hi - lo) / scale * 100}%"></span><span class="dot" style="left:calc(${Math.min(cur / scale, 1) * 100}% - 2px)"></span></span>`;
     return `<tr class="row ${r.code === selCode ? 'sel' : ''}" data-c="${r.code}"><td class="l">${r.name} <span class="sub">${r.code}</span>${r.tags.map(t => `<span class="tag">${t}</span>`).join('')}</td>
       <td>${eok(r.mktcap)}</td><td>${eok(r.L)}</td><td>${x.other ? eok(x.other) : '<span class="sub">0</span>'}</td>
+      <td class="${x.disc == null ? '' : (x.disc >= 0 ? 'dn' : 'up')}">${x.disc == null ? '-' : fmt(x.disc, 1) + '%'}</td><td>${x.pbr == null ? '-' : fmt(x.pbr, 2)}</td>
       <td>${cur == null ? '-' : (cur < 0 ? '<span class="sub" title="지분외 가치가 시총보다 큼">0 미만</span>' : fmt(cur, 1) + '%')} ${bar}</td><td>${x.pctl == null ? '-' : fmt(x.pctl, 0) + '%'}</td>
       <td>${x.pos == null ? '-' : fmt(x.pos * 100, 0) + '%'}</td><td>${fmt(r.price)}</td><td>${fmt(x.loP)}</td><td>${fmt(x.hiP)}</td>
       <td class="${x.upHi >= 0 ? 'up' : 'dn'}">${fmt(x.upHi, 1)}%</td><td class="${x.upLo >= 0 ? 'up' : 'dn'}">${fmt(x.upLo, 1)}%</td>
@@ -423,7 +440,9 @@ function showDetail(code) {
   document.getElementById('dTitle').textContent = `${r.name} (${r.code}) · ${r.tags.join('/')}`;
   document.getElementById('dKpis').innerHTML = [
     ['시총', eok(r.mktcap) + '억'], ['상장 지분가치', eok(r.L) + '억'], ['지분외 가치', eok(p.other) + '억' + (r.other_src ? ' (' + r.other_src + ')' : '')],
-    ['비상장 출자 장부가', eok(r.unl_book) + '억'], ['시총/지분가치', p.ratio == null ? '-' : fmt(p.ratio * 100, 1) + '%'],
+    ['비상장 출자 장부가', eok(r.unl_book) + '억'], ['순자산가치(NAV)', eok(p.nav) + '억'], ['할인율', p.disc == null ? '-' : fmt(p.disc, 1) + '%'],
+    ['PBR', p.pbr == null ? '-' : fmt(p.pbr, 2) + (r.eq_period ? ' (' + r.eq_period.slice(0, 4) + '.' + r.eq_period.slice(4) + ' 자본)' : '')],
+    ['시총/지분가치', p.ratio == null ? '-' : fmt(p.ratio * 100, 1) + '%'],
     ['밴드', fmt(p.lo * 100, 0) + '% ~ ' + fmt(p.hi * 100, 0) + '%'], ['하단가 / 상단가', fmt(p.loP) + ' / ' + fmt(p.hiP)],
     ['현재가', fmt(r.price)], ['판정', p.st === 'u' ? '밴드 상단' : '밴드 하단']
   ].map(([k, v]) => `<div>${k}<div class="v">${v}</div></div>`).join('');
