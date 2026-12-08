@@ -210,8 +210,12 @@ def main():
                 if it["book"]:
                     unl_book += it["book"]
                 continue
+            cc = sc if sc in eq_latest else sc[:5] + "0"          # 우선주면 보통주 회사 자본으로
+            cmc = cur_mktcap(cc) if cc != sc else sub_mc
+            sub_pbr = round(cmc / eq_latest[cc][1], 2) if cc in eq_latest and cmc else None
             subs.append({"code": sc, "name": names.get(sc, it["name"]), "dart_name": it["name"], "ratio": ratio,
-                         "pct": it["pct"], "value": ratio * sub_mc, "purpose": it["purpose"], "how": how})
+                         "pct": it["pct"], "value": ratio * sub_mc, "purpose": it["purpose"], "how": how,
+                         "mktcap": round(cmc) if cmc else None, "pbr": sub_pbr})
         L = sum(s["value"] for s in subs)
         nm = names.get(code, code)
         in_sheet = code in sheet_codes
@@ -366,7 +370,7 @@ TEMPLATE = r"""<!doctype html>
   <div class="kpis" id="dKpis"></div>
   <div class="detail">
     <div class="chart"><canvas id="dChart"></canvas></div>
-    <div class="subs"><table id="dSubs"><thead><tr><th class="l">상장 출자회사</th><th>지분율</th><th>평가액(억)</th><th>비중</th><th class="l">목적</th></tr></thead><tbody></tbody></table>
+    <div class="subs"><table id="dSubs"><thead><tr><th class="l">상장 출자회사</th><th>지분율</th><th>평가액(억)</th><th>비중</th><th>시총(억)</th><th>PBR</th><th class="l">목적</th></tr></thead><tbody></tbody></table>
       <div class="sub" style="font-size:11px;margin-top:6px" id="dSrc"></div></div>
   </div>
 </div>
@@ -447,7 +451,9 @@ function showDetail(code) {
     ['현재가', fmt(r.price)], ['판정', p.st === 'u' ? '밴드 상단' : '밴드 하단']
   ].map(([k, v]) => `<div>${k}<div class="v">${v}</div></div>`).join('');
   document.querySelector('#dSubs tbody').innerHTML = r.subs.map(s => `<tr><td class="l">${s.name} <span class="sub">${s.code}</span></td>
-    <td>${s.pct == null ? fmt(s.ratio * 100, 2) : fmt(s.pct, 2)}%${s.how === '지분율' ? '<span class="tag">지분율로</span>' : ''}</td><td>${eok(s.value)}</td><td>${fmt(s.value / r.L * 100, 1)}%</td><td class="l sub">${s.purpose}</td></tr>`).join('');
+    <td>${s.pct == null ? fmt(s.ratio * 100, 2) : fmt(s.pct, 2)}%${s.how === '지분율' ? '<span class="tag">지분율로</span>' : ''}</td><td>${eok(s.value)}</td><td>${fmt(s.value / r.L * 100, 1)}%</td><td>${s.mktcap ? eok(s.mktcap) : '-'}</td><td>${s.pbr == null ? '-' : fmt(s.pbr, 2)}</td><td class="l sub">${s.purpose}</td></tr>`).join('') +
+    (() => { const w = r.subs.filter(s => s.pbr != null); const wv = w.reduce((a, s) => a + s.value, 0);
+      return wv > 0 ? `<tr><td class="l sub">지분가치 가중 평균 PBR</td><td></td><td></td><td></td><td></td><td>${fmt(w.reduce((a, s) => a + s.pbr * s.value, 0) / wv, 2)}</td><td></td></tr>` : ''; })();
   document.getElementById('dSrc').innerHTML = `DART 타법인출자 현황 기준일 ${r.period || '-'} · <a style="color:#4dabf7" target="_blank" href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${r.rcept_no}">보고서</a>`;
   // 차트: 시총/지분가치 추이(지분외 가치 차감, 지금 보유 비율 고정 가정)와 하단·상단 선
   const otherNow = p.other;
