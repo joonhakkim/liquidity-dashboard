@@ -928,9 +928,9 @@
 2026-12-07,mingu_mp,new_entry_pct,카페24,042000,6.0,,2026-12-07T20:06:46.331669
 2026-12-07,mingu_mp,exit,엑시콘,092870,,,2026-12-07T20:06:46.331669
 2026-12-07,mingu_mp,exit,샘씨엔에스,252990,,,2026-12-07T20:06:46.331669
-2026-12-08,troy_mp,exit,한화솔루션,009830,,,
-2026-12-08,troy_mp,exit,제주항공,089590,,,
-2026-12-08,troy_mp,new_entry_pct,SNT홀딩스,036530,2.0,,
+2026-12-08,troy_mp,exit,한화솔루션,009830,,,2026-12-08T20:06:47.728394
+2026-12-08,troy_mp,exit,제주항공,089590,,,2026-12-08T20:06:47.728394
+2026-12-08,troy_mp,new_entry_pct,SNT홀딩스,036530,2.0,,2026-12-08T20:06:47.728394
 2026-12-07,kosdaq_long_short_index,reduce_pct,코세스,089890,8.0,,2026-12-08T19:15:12.971521
 2026-12-07,kosdaq_long_short_index,new_entry_pct,파이버프로,368770,2.0,,2026-12-08T19:15:12.971521
 2026-12-07,kosdaq_long_short_index,new_entry_pct,솔브레인홀딩스,036830,2.0,,2026-12-08T19:15:12.971521
@@ -941,21 +941,21 @@
 2026-12-07,kosdaq_long_short_index,exit,아이티센글로벌,124500,,,2026-12-08T19:15:12.971521
 2026-12-07,shield_mp,reduce_pct,에스엠,041510,5.0,,2026-12-08T09:11:29.489943
 2026-12-07,shield_mp,new_entry_pct,POSCO홀딩스,005490,5.0,,2026-12-08T09:11:29.489943
-2026-12-08,mingu_mp,increase_pct,한라캐스트,125490,3.0,,
-2026-12-08,mingu_mp,increase_pct,삼화콘덴서,001820,3.0,,
-2026-12-08,mingu_mp,increase_pct,프로티나,468530,3.0,,
-2026-12-08,kosdaq_long_short_index,reduce_pct,제우스,079370,4.0,,
-2026-12-08,kosdaq_long_short_index,reduce_pct,동국제약,086450,8.0,,
-2026-12-08,kosdaq_long_short_index,exit,태광,023160,,,
-2026-12-08,kosdaq_long_short_index,exit,CJ ENM,035760,,,
-2026-12-08,kosdaq_long_short_index,exit,에스엠,041510,,,
-2026-12-08,kosdaq_long_short_index,increase_pct,코세스,089890,4.0,,
-2026-12-08,kosdaq_long_short_index,increase_pct,에스피지,058610,2.0,,
-2026-12-08,kosdaq_long_short_index,increase_pct,로보티즈,108490,3.0,,
-2026-12-08,kosdaq_long_short_index,increase_pct,루닛,328130,1.0,,
-2026-12-08,kosdaq_long_short_index,new_entry_pct,비나텍,126340,8.0,,
-2026-12-08,kosdaq_long_short_index,new_entry_pct,심텍,222800,5.0,,
-2026-12-08,kosdaq_long_short_index,new_entry_pct,선익시스템,171090,5.0,,
-2026-12-08,kosdaq_long_short_index,reduce_pct,KODEX 코스닥150선물인버스,251340,25.0,숏 비중 25%p 축소,
-2026-12-08,shield_mp,reduce_pct,코스맥스,192820,6.0,,
-2026-12-08,shield_mp,increase_pct,POSCO홀딩스,005490,5.0,,
+2026-12-08,mingu_mp,increase_pct,한라캐스트,125490,3.0,,2026-12-08T20:06:47.472828
+2026-12-08,mingu_mp,increase_pct,삼화콘덴서,001820,3.0,,2026-12-08T20:06:47.472828
+2026-12-08,mingu_mp,increase_pct,프로티나,468530,3.0,,2026-12-08T20:06:47.472828
+2026-12-08,kosdaq_long_short_index,reduce_pct,제우스,079370,4.0,,2026-12-08T20:06:47.377928
+2026-12-08,kosdaq_long_short_index,reduce_pct,동국제약,086450,8.0,,2026-12-08T20:06:47.377928
+2026-12-08,kosdaq_long_short_index,exit,태광,023160,,,2026-12-08T20:06:47.377928
+2026-12-08,kosdaq_long_short_index,exit,CJ ENM,035760,,,2026-12-08T20:06:47.377928
+2026-12-08,kosdaq_long_short_index,exit,에스엠,041510,,,2026-12-08T20:06:47.377928
+2026-12-08,kosdaq_long_short_index,increase_pct,코세스,089890,4.0,,2026-12-08T20:06:47.377928
+2026-12-08,kosdaq_long_short_index,increase_pct,에스피지,058610,2.0,,2026-12-08T20:06:47.377928
+2026-12-08,kosdaq_long_short_index,increase_pct,로보티즈,108490,3.0,,2026-12-08T20:06:47.377928
+2026-12-08,kosdaq_long_short_index,increase_pct,루닛,328130,1.0,,2026-12-08T20:06:47.377928
+2026-12-08,kosdaq_long_short_index,new_entry_pct,비나텍,126340,8.0,,2026-12-08T20:06:47.377928
+2026-12-08,kosdaq_long_short_index,new_entry_pct,심텍,222800,5.0,,2026-12-08T20:06:47.377928
+2026-12-08,kosdaq_long_short_index,new_entry_pct,선익시스템,171090,5.0,,2026-12-08T20:06:47.377928
+2026-12-08,kosdaq_long_short_index,reduce_pct,KODEX 코스닥150선물인버스,251340,25.0,숏 비중 25%p 축소,2026-12-08T20:06:47.377928
+2026-12-08,shield_mp,reduce_pct,코스맥스,192820,6.0,,2026-12-08T20:06:47.520861
+2026-12-08,shield_mp,increase_pct,POSCO홀딩스,005490,5.0,,2026-12-08T20:06:47.520861
