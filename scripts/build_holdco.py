@@ -57,6 +57,8 @@ LETTER = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ",
                   ["에이", "비", "씨", "디", "이", "에프", "지", "에이치", "아이", "제이", "케이", "엘", "엠", "엔", "오", "피", "큐", "알",
                    "에스", "티", "유", "브이", "더블유", "엑스", "와이", "제트"]))
 # 이름에 홀딩스·지주가 없는 지주회사(지주회사 체제 그룹 지배회사)
+# 자회사가 모두 비상장이라 상장 지분가치가 0인 지주사 - 경영참여 출자 장부가를 지분가치로 쓴다(2026-12-09 사용자 "지주에 세아베스틸지주도 추가")
+BOOK_BASED = {"세아베스틸지주"}
 KNOWN = {"한국앤컴퍼니", "한미사이언스", "대웅", "코오롱", "HDC", "DL", "동원산업", "풀무원", "BGF", "휴온스글로벌", "에코프로",
          "다우기술", "SK디스커버리", "DB", "HS효성", "경동인베스트", "서연", "디와이", "아세아", "SK", "LG", "GS", "CJ", "LS",
          "한화", "두산", "HD현대", "한진칼", "효성", "삼성물산", "SK스퀘어", "카카오", "KT", "삼성생명", "삼성화재"}
@@ -185,6 +187,11 @@ def main():
             if sc == code:
                 continue
             if sc is None:
+                if names.get(code) in BOOK_BASED and it["book"] and "경영" in it["purpose"]:
+                    subs.append({"code": "", "name": it["name"], "dart_name": it["name"], "ratio": (it["pct"] or 100) / 100,
+                                 "pct": it["pct"], "value": float(it["book"]), "purpose": it["purpose"], "how": "장부가",
+                                 "mktcap": None, "pbr": None})
+                    continue
                 if it["book"]:
                     unl_book += it["book"]
                 if (it["book"] or 0) >= 5e10 and "경영" in it["purpose"]:
@@ -222,10 +229,10 @@ def main():
         is_hold = bool(HOLD_RE.search(nm)) or nm in KNOWN
         by_value = L >= 5e10 and L / own_mc >= 0.5
         # 금융지주처럼 자회사가 거의 비상장인 곳은 상장 지분가치로 밴드를 못 잡으니 뺀다(상장 지분가치가 시총의 15% 미만)
-        if not (in_sheet or (is_hold and L >= 0.15 * own_mc) or by_value):
+        if not (in_sheet or nm in BOOK_BASED or (is_hold and L >= 0.15 * own_mc) or by_value):
             continue
         lo, hi, other = SHEET.get(sheet_codes.get(code), (0.25, 0.5, 0.0))
-        tags = (["지주사"] if (in_sheet or is_hold) else []) + (["엑셀"] if in_sheet else []) +                (["지분가치"] if (by_value and not (in_sheet or is_hold)) else [])
+        tags = (["지주사"] if (in_sheet or is_hold) else []) + (["엑셀"] if in_sheet else []) +                (["지분가치"] if (by_value and not (in_sheet or is_hold)) else []) + (["장부가"] if nm in BOOK_BASED else [])
         out.append({"code": code, "name": nm, "market": snap.at[code, "market"] if code in snap.index else "",
                     "mktcap": own_mc, "price": own_mc / own_sh, "L": L, "unl_book": unl_book, "lo": lo, "hi": hi,
                     "other": other, "other_src": "엑셀(07.14)" if in_sheet else "", "tags": tags,
@@ -243,6 +250,9 @@ def main():
         Ls = pd.Series(0.0, index=weekly)
         ok = pd.Series(True, index=weekly)
         for s in r["subs"]:
+            if s["how"] == "장부가":
+                Ls = Ls + s["value"]           # 비상장 장부가는 기간 내내 같은 값으로 둔다
+                continue
             c = s["code"] if s["code"] in mc.columns else s["code"][:5] + "0"
             if c not in mc.columns:
                 continue
@@ -450,8 +460,8 @@ function showDetail(code) {
     ['밴드', fmt(p.lo * 100, 0) + '% ~ ' + fmt(p.hi * 100, 0) + '%'], ['하단가 / 상단가', fmt(p.loP) + ' / ' + fmt(p.hiP)],
     ['현재가', fmt(r.price)], ['판정', p.st === 'u' ? '밴드 상단' : '밴드 하단']
   ].map(([k, v]) => `<div>${k}<div class="v">${v}</div></div>`).join('');
-  document.querySelector('#dSubs tbody').innerHTML = r.subs.map(s => `<tr><td class="l">${s.name} <span class="sub">${s.code}</span></td>
-    <td>${s.pct == null ? fmt(s.ratio * 100, 2) : fmt(s.pct, 2)}%${s.how === '지분율' ? '<span class="tag">지분율로</span>' : ''}</td><td>${eok(s.value)}</td><td>${fmt(s.value / r.L * 100, 1)}%</td><td>${s.mktcap ? eok(s.mktcap) : '-'}</td><td>${s.pbr == null ? '-' : fmt(s.pbr, 2)}</td><td class="l sub">${s.purpose}</td></tr>`).join('') +
+  document.querySelector('#dSubs tbody').innerHTML = r.subs.map(s => `<tr><td class="l">${s.name} <span class="sub">${s.code || '비상장'}</span></td>
+    <td>${s.pct == null ? fmt(s.ratio * 100, 2) : fmt(s.pct, 2)}%${s.how === '지분율' ? '<span class="tag">지분율로</span>' : s.how === '장부가' ? '<span class="tag">장부가</span>' : ''}</td><td>${eok(s.value)}</td><td>${fmt(s.value / r.L * 100, 1)}%</td><td>${s.mktcap ? eok(s.mktcap) : '-'}</td><td>${s.pbr == null ? '-' : fmt(s.pbr, 2)}</td><td class="l sub">${s.purpose}</td></tr>`).join('') +
     (() => { const w = r.subs.filter(s => s.pbr != null); const wv = w.reduce((a, s) => a + s.value, 0);
       return wv > 0 ? `<tr><td class="l sub">지분가치 가중 평균 PBR</td><td></td><td></td><td></td><td></td><td>${fmt(w.reduce((a, s) => a + s.pbr * s.value, 0) / wv, 2)}</td><td></td></tr>` : ''; })();
   document.getElementById('dSrc').innerHTML = `DART 타법인출자 현황 기준일 ${r.period || '-'} · <a style="color:#4dabf7" target="_blank" href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${r.rcept_no}">보고서</a>`;
