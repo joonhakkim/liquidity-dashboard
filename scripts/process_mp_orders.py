@@ -33,7 +33,9 @@ MP 트래커용 "지시서" 자동 해석 - data/manual/mp_orders.csv에 사용�
 - sector는 sector_map.csv에서 code 기준으로 자동 조회한다(못 찾으면 "기타").
 
 처리 후 그 줄은 "processed" 컬럼에 처리 시각을 적어서 다시 처리되지 않게 막는다(멱등).
-숏(SHORT/COVER)은 지원 안 함 - 롱숏 포트폴리오는 당분간 채팅으로 처리.
+숏(SHORT/COVER)은 코스닥150 선물만 지원(2026-12-09):
+    short_contracts - 롱숏 MP의 코스닥150 선물 숏을 pct 칸에 적은 "목표 계약수"로 맞춘다(0이면 전부 상환).
+      가격은 fetch_troy_mp_prices.fetch_futures_history(기준일 실제 종가 + 251340 등락률 역산).
 
 이 스크립트는 run_troy_mp_pipeline.py에서 fetch_troy_mp_prices.py 다음, build_troy_mp_page.py
 전에 실행된다 - 그래야 그날 확정 종가를 가지고 정확한 수량을 계산할 수 있다.
@@ -48,7 +50,7 @@ import requests
 sys.path.insert(0, os.path.dirname(__file__))
 from mp_portfolios import ALL_PORTFOLIOS, PRIVATE_PORTFOLIOS, TOTAL_CAPITAL  # noqa: E402
 from build_troy_mp_page import load_trades, compute_holdings_table  # noqa: E402
-from fetch_troy_mp_prices import fetch_price_history  # noqa: E402
+from fetch_troy_mp_prices import fetch_price_history, FUT_CODE, FUT_NAME, FUT_MULTIPLIER  # noqa: E402
 
 DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "data")
 ORDERS_PATH = os.path.join(DATA_DIR, "manual", "mp_orders.csv")
@@ -162,7 +164,8 @@ def get_holdings(portfolio, as_of=None):
 
 def append_trade(trades_path, date, code, name, action, price, amount, sector):
     q = lambda s: f'"{s}"' if ("," in str(s) or '"' in str(s)) else s   # 2026-11-22: 섹터명 "호텔,레스토랑,레저"가 쉼표로 칸을 깨뜨려서 따옴표 처리
-    line = f"{date},{code},{q(name)},{action},{price:.0f},{amount:.1f},{q(sector)}\n"
+    ptxt = f"{price:.2f}" if code == FUT_CODE else f"{price:.0f}"   # 선물은 소수점 둘째 자리 가격
+    line = f"{date},{code},{q(name)},{action},{ptxt},{amount:.1f},{q(sector)}\n"
     with open(trades_path, "a", encoding="utf-8") as f:
         f.write(line)
 
@@ -228,6 +231,31 @@ def main():
             if action == "target_pct":
                 target_rows.append((idx, row))
                 continue  # 편출 등 다른 지시를 먼저 반영한 뒤, 그날 종가 AUM 기준으로 정확히 맞춘다
+
+            if action == "short_contracts":
+                # 코스닥150 선물 숏을 목표 계약수(pct 칸)로 맞춘다. 차이만큼 SHORT(늘림)/COVER(줄임).
+                tgt = row.get("pct")
+                if pd.isna(tgt):
+                    summary.append(f"[{pid}] 선물 목표 계약수 없음 - 스킵")
+                    continue
+                price = get_price_or_fetch(FUT_CODE, prices, state["date"])
+                if price is None:
+                    summary.append(f"[{pid}] 코스닥150 선물 {state['date']} 가격 없음 - 스킵(기준가 파일 확인)")
+                    continue
+                price = round(float(price), 2)
+                h = next((x for x in state["holdings"] if x["code"] == FUT_CODE), None)
+                cur = -h["shares"] / FUT_MULTIPLIER if h else 0.0
+                delta = float(tgt) - cur
+                if abs(delta) < 1e-9:
+                    summary.append(f"[{pid}] 코스닥150 선물 숏 {tgt:g}계약 - 이미 맞음")
+                    done_idx.append(idx)
+                    continue
+                act = "SHORT" if delta > 0 else "COVER"
+                amt = abs(delta) * FUT_MULTIPLIER * price
+                append_trade(trades_path, state["date"], FUT_CODE, FUT_NAME, act, price, amt, "기타")
+                summary.append(f"[{pid}] 코스닥150 선물 숏 {cur:g} -> {float(tgt):g}계약 ({act} {abs(delta):g}계약 @ {price:,.2f} = {amt:,.0f}원)")
+                done_idx.append(idx)
+                continue
 
             name = row.get("name")
             code = row.get("code") if isinstance(row.get("code"), str) and row.get("code") else None

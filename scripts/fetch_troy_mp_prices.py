@@ -17,7 +17,39 @@ from mp_portfolios import ALL_PORTFOLIOS, PRIVATE_PORTFOLIOS
 DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "data")
 
 
+# 코스닥150 선물(롱숏 MP 숏용, 2026-12-09 "인버스ETF 말고 코스닥150 선물 숏으로, 오늘 종가부터 계약수로").
+# 네이버엔 코스닥150 선물 시세가 없고 KRX Open API 파생 서비스는 키 권한이 없어서(401), 실제 선물 종가를 기준일에
+# 한 번 받아 두고(kq150_futures_anchor.csv) 그 뒤로는 KODEX 코스닥150선물인버스(251340)의 일별 등락률을 뒤집어
+# 이어 붙인다(인버스 = 코스닥150 선물 -1배를 매일 맞추므로, -등락률 = 선물 하루 수익률, 롤오버까지 이어진 연속가격).
+# 1계약 = 지수 1포인트당 1만원 -> 매매일지 수량(shares) = 계약수 x 10,000.
+FUT_CODE = "KQ150F"
+FUT_NAME = "코스닥150 선물"
+FUT_MULTIPLIER = 10_000
+FUT_PROXY_CODE = "251340"
+FUT_ANCHOR_PATH = os.path.join(DATA_DIR, "manual", "kq150_futures_anchor.csv")
+
+
+def fetch_futures_history():
+    """기준일 실제 선물 종가에서 시작해 251340 등락률(부호 반대)로 이어 붙인 코스닥150 선물 일별 종가."""
+    if not os.path.exists(FUT_ANCHOR_PATH):
+        return pd.DataFrame(columns=["date", "close"])
+    a = pd.read_csv(FUT_ANCHOR_PATH, parse_dates=["date"]).sort_values("date")
+    if a.empty:
+        return pd.DataFrame(columns=["date", "close"])
+    d0, p0 = a["date"].iloc[0], float(a["price"].iloc[0])
+    inv = fetch_price_history(FUT_PROXY_CODE).sort_values("date").set_index("date")["close"]
+    inv = inv[inv.index >= d0]
+    if inv.empty or inv.index[0] != d0:
+        return pd.DataFrame(columns=["date", "close"])
+    px = [p0]
+    for r in (inv / inv.shift(1) - 1).iloc[1:]:
+        px.append(px[-1] * (1 - r))
+    return pd.DataFrame({"date": inv.index, "close": [round(x, 2) for x in px]})
+
+
 def fetch_price_history(code, count=3650):
+    if code == FUT_CODE:
+        return fetch_futures_history()
     r = requests.get(
         "https://fchart.stock.naver.com/sise.nhn",
         params={"symbol": code, "timeframe": "day", "count": count, "requestType": 0},
