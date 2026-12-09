@@ -2,25 +2,25 @@
   "credit_loan_total": {
     "window_days": 1512,
     "corr": -0.758,
-    "n": 2032
+    "n": 2033
   },
   "deposit_minus_rp": {
     "window_days": 4032,
     "corr": -0.742,
-    "n": 2032
+    "n": 2033
   },
   "dry_powder": {
     "window_days": 4032,
-    "corr": -0.251,
-    "n": 2032
+    "corr": -0.252,
+    "n": 2033
   },
   "investor_deposit": {
     "window_days": 1512,
     "corr": -0.557,
-    "n": 2032
+    "n": 2033
   },
   "_meta": {
-    "generated_at": "2026-12-09T07:35:08.360900",
+    "generated_at": "2026-12-10T07:33:26.455171",
     "n_crash_events": 7,
     "future_window_days": 126
   }
