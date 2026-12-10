@@ -195,7 +195,21 @@ def render_sector_ow_uw_table(sector_rows, benchmark_label, asof_date):
   </div>"""
 
 
-def compute_holdings_table(trades, latest_prices, prev_prices, name_map, sector_map, show_cash_row=True, cash_mode="full"):
+def load_avg_resets(portfolio):
+    """평단 기준점(2026-12-11, 민구MP "사진값을 기본으로 현황을 바꾸면 안되나, 평단이 중요"): 계좌 사진의 평단을
+    그 날짜 종가 뒤에 평단으로 덮어쓴다(이후 매수는 그 평단에서 이동평균). 수량·현금·지수는 매매일지 그대로라
+    과거 지수는 안 바뀐다. 파일: portfolio["avg_reset_path"] (date,code,avg). -> {code: [(Timestamp, avg), ...]}"""
+    path = portfolio.get("avg_reset_path")
+    if not path or not os.path.exists(path):
+        return None
+    d = pd.read_csv(path, dtype={"code": str}, parse_dates=["date"])
+    out = {}
+    for r in d.itertuples():
+        out.setdefault(r.code.zfill(6), []).append((r.date, float(r.avg)))
+    return out
+
+
+def compute_holdings_table(trades, latest_prices, prev_prices, name_map, sector_map, show_cash_row=True, cash_mode="full", avg_resets=None):
     """이동평균원가법으로 종목별 현재 보유수량/원가/평균매수단가를 계산.
     현금은 "TOTAL_CAPITAL - 현재 보유중인 종목들의 원가 합"이 아니라(이 계산은 편출한 종목의
     실현손익을 전혀 반영 못 함 - 예: 손실 보고 전량 매도한 뒤 그 매도대금보다 큰 금액을 다른
@@ -220,7 +234,18 @@ def compute_holdings_table(trades, latest_prices, prev_prices, name_map, sector_
     pos = {}  # code -> {"shares": x, "cost": y}
     cash_full = TOTAL_CAPITAL
     cash_long = TOTAL_CAPITAL
+    resets = sorted((d, c, a) for c, lst in (avg_resets or {}).items() for d, a in lst)
+
+    def apply_resets(before=None):
+        # before보다 이른 날짜(=그날 매매까지 다 끝난 뒤)의 평단 기준점을 적용
+        while resets and (before is None or resets[0][0] < before):
+            _, c, a = resets.pop(0)
+            p = pos.get(c)
+            if p and p["shares"] > 1e-3:
+                p["cost"] = p["shares"] * a
+
     for _, row in trades.iterrows():
+        apply_resets(row["date"])
         code = row["code"]
         p = pos.setdefault(code, {"shares": 0.0, "cost": 0.0})
         qty = row["amount"] / row["price"]
@@ -268,6 +293,7 @@ def compute_holdings_table(trades, latest_prices, prev_prices, name_map, sector_
             else:
                 p["shares"] += qty
                 cash_full -= row["amount"]
+    apply_resets()
 
     cash = cash_full  # total_eval 계산엔 항상 전체 현금을 쓴다(TWR 지수와 일치시키기 위함)
     # "현금(롱 잔여)"은 정수 주식수 반올림 때문에 아주 살짝 마이너스가 나올 수 있는데(예: 목표
@@ -803,7 +829,8 @@ def main(portfolio, other_portfolios):
             if len(s) >= 2:
                 prev_prices[code] = float(s.iloc[-2])
 
-    holdings, total_eval = compute_holdings_table(trades, latest_prices, prev_prices, name_map, sector_map)
+    holdings, total_eval = compute_holdings_table(trades, latest_prices, prev_prices, name_map, sector_map,
+                                                  avg_resets=load_avg_resets(portfolio))
     dates_out, mp_index, bm_kospi, bm_kosdaq = compute_twr_index(trades, prices_wide, kospi, kosdaq)
 
     naver_sector_map = load_naver_sector_map()

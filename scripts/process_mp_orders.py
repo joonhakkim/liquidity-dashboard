@@ -49,7 +49,7 @@ import requests
 
 sys.path.insert(0, os.path.dirname(__file__))
 from mp_portfolios import ALL_PORTFOLIOS, PRIVATE_PORTFOLIOS, TOTAL_CAPITAL  # noqa: E402
-from build_troy_mp_page import load_trades, compute_holdings_table  # noqa: E402
+from build_troy_mp_page import load_trades, compute_holdings_table, load_avg_resets  # noqa: E402
 from fetch_troy_mp_prices import fetch_price_history, FUT_CODE, FUT_NAME, FUT_MULTIPLIER  # noqa: E402
 
 DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "data")
@@ -157,7 +157,11 @@ def get_holdings(portfolio, as_of=None):
                     if not pd.isna(prices_wide.at[prev_date, c])}
     name_map = dict(zip(trades["code"], trades["name"]))
     sector_map = dict(zip(trades["code"], trades["sector"]))
-    holdings, total_eval = compute_holdings_table(trades, latest_prices, prev_prices, name_map, sector_map)
+    resets = load_avg_resets(portfolio)
+    if resets:  # 기준일 이후 평단 기준점은 빼고(그 시점 상태로 계산)
+        resets = {c: [(d, a) for d, a in v if d <= latest_date] for c, v in resets.items()}
+    holdings, total_eval = compute_holdings_table(trades, latest_prices, prev_prices, name_map, sector_map,
+                                                  avg_resets=resets)
     return {"trades": trades, "holdings": [h for h in holdings if h["shares"] is not None],
             "aum": total_eval, "prices": latest_prices, "date": latest_date.strftime("%Y-%m-%d")}
 
