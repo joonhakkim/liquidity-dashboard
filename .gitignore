@@ -10,3 +10,7 @@ data/manual/*.xlsm
 data/manual/.processed.json
 data/screening/cache/
 data/bollinger_prices.csv
+
+# 추정치×볼린저 선별 페이지용 중간 데이터(매번 다시 만듦)
+data/screening/estimate_revision_rows.json
+data/screening/sector_bb_trend_rows.json

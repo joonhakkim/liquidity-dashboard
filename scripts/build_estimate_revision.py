@@ -548,6 +548,9 @@ def main():
         rows_json=json.dumps(rows, ensure_ascii=False),
     )
     os.makedirs(DOCS_DIR, exist_ok=True)
+    # 추정치×볼린저 선별 페이지(build_bb_pick.py)가 쓰는 행 데이터(2026-12-15)
+    with open(os.path.join(os.path.dirname(OUT_PATH), "..", "data", "screening", "estimate_revision_rows.json"), "w", encoding="utf-8") as f:
+        json.dump(rows, f, ensure_ascii=False)
     with open(OUT_PATH, "w", encoding="utf-8") as f:
         f.write(html)
     print(f"저장 완료: {OUT_PATH}")

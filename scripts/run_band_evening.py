@@ -42,6 +42,7 @@ STEPS = [
     "build_beat_days.py",
     "build_bollinger_stocks.py",
     "build_sector_bb_trend.py",
+    "build_bb_pick.py",               # 추정치(build_estimate_revision)·섹터 볼린저 json 둘 다 쓴 뒤
     "build_quant_rank.py",
     "build_home.py",
 ]

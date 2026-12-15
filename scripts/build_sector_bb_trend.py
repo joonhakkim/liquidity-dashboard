@@ -25,6 +25,7 @@ from build_relative_strength import assign_sectors  # noqa: E402
 
 BASE_DIR = os.path.join(os.path.dirname(__file__), "..")
 OUT_PATH = os.path.join(BASE_DIR, "docs", "sector_bb_trend.html")
+ROWS_PATH = os.path.join(BASE_DIR, "data", "screening", "sector_bb_trend_rows.json")
 W_KEEP = 60          # 페이지에 넣는 주 수
 MIN_PX = 1000
 
@@ -43,7 +44,10 @@ def main():
     pb = ((wk - lo) / (up - lo) * 100).iloc[-1]
     ok = (wk >= MIN_PX) & tsc.notna()
     pbw = (wk - lo) / (up - lo)
-    rbm = (tsc.rolling(4, min_periods=4).min().shift(1) <= -TREND_TH) & (pbw >= 0.5)   # 반등 = 완만 중 이것(종목 볼린저 페이지와 같음)
+    # 반등 = 완만 중 '하단에서 올라오는 중'(종목 볼린저 페이지와 같음): 지난 4주 안 %B 20 이하 -> 지금 30~60, 이번 주 %B 상승
+    rbm = (pbw.rolling(4, min_periods=4).min().shift(1) <= 0.20) & (pbw > 0.30) & (pbw <= 0.60) & (pbw > pbw.shift(1))
+    pmin4 = (pbw.rolling(4, min_periods=4).min().shift(1) * 100).iloc[-1]   # 지난 4주(이번 주 제외) 최저 %B - 선별 페이지용
+    pprev = (pbw.shift(1) * 100).iloc[-1]                                     # 지난주 %B
     lab = np.where(~ok, "-", np.where(tsc >= TREND_TH, "u", np.where(tsc <= -TREND_TH, "d", np.where(rbm, "r", "f"))))
     lab = pd.DataFrame(lab, index=wk.index, columns=wk.columns)
     valid = (lab != "-").sum(axis=1) > 0.5 * lab.shape[1]
@@ -71,11 +75,16 @@ def main():
         rows.append({"c": c, "n": meta.at[c, "name"], "s": sec, "m": "P" if meta.at[c, "market"] == "KOSPI" else "Q",
                      "cap": caps.get(c), "L": s, "u": 1 if src == "U" else 0,
                      "tr": None if not np.isfinite(t) else round(float(t), 2),
-                     "pb": None if not np.isfinite(pb[c]) else round(float(pb[c]), 1), "tw": tw})
+                     "pb": None if not np.isfinite(pb[c]) else round(float(pb[c]), 1), "tw": tw,
+                     "pm": None if not np.isfinite(pmin4[c]) else round(float(pmin4[c]), 1),
+                     "pp": None if not np.isfinite(pprev[c]) else round(float(pprev[c]), 1)})
     wi = pd.factorize(wkey)[0].tolist()                       # 일별 날짜 -> 주 번호(종목 차트용, 종목 볼린저 페이지와 같음)
     data = {"asof": dates[-1], "weeks": weeks, "rows": rows, "dates": dates, "wi": wi, "wl": wlab, "ver": datetime.now().strftime("%Y%m%d%H%M")}
     html = TEMPLATE.replace("__DATA__", json.dumps(data, ensure_ascii=False, separators=(",", ":"))) \
         .replace("__ASOF__", dates[-1]).replace("__UPDATED__", datetime.now().strftime("%Y-%m-%d %H:%M"))
+    # 추정치×볼린저 선별 페이지(build_bb_pick.py)가 쓰는 종목별 방향 데이터
+    with open(ROWS_PATH, "w", encoding="utf-8") as f:
+        json.dump({"asof": dates[-1], "weeks": weeks, "rows": rows, "dates": dates, "wi": wi, "wl": wlab}, f, ensure_ascii=False, separators=(",", ":"))
     with open(OUT_PATH, "w", encoding="utf-8") as f:
         f.write(html)
     nsec = len({r["s"] for r in rows})
@@ -187,7 +196,7 @@ TEMPLATE = r"""<!doctype html>
   <tr><td>완만</td><td>26%</td><td>+0.2</td><td>+0.4</td><td>44%</td></tr></table>
   상승 추세·하락 추세만 두 기간 방향이 같았고(차이 폭은 작음), 반등·꺾임은 오래 가지 않고 방향도 기간마다 달라서 "지금 이렇게 움직이는 중" 표시로 보시면 됩니다.
   섹터 분류는 지금 기준을 과거에 그대로 적용했습니다. 섹터를 누르면 상승·하락 비중 추이와 종목 목록이 열립니다.
-  종목 <span class="tag trb">반등</span> = 완만인데 지난 4주 안에 하락이었고 종가가 중심선 위(섹터 집계에선 완만으로 셈). 8주 안에 상승 밴드가 된 비율 55%(완만 전체 34%)지만 이후 13주 수익률은 시장 대비 −0.6%p로 약했습니다.
+  종목 <span class="tag trb">반등</span> = 밴드 완만인데 지난 4주 안에 하단 근처(%B 20 이하)였다가 지금 %B 30~60으로 올라오는 중(섹터 집계에선 완만으로 셈). 이후 13주 시장 대비 +0.75%p(두 기간 모두 플러스).
   <span class="tag fl">반등 주의</span> = 하락 밴드인데 종가가 중심선 위(종목 검증에서 이후 13주 시장 대비 −0.7~−3%p).
 </div>
 
