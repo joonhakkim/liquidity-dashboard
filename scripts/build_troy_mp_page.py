@@ -626,7 +626,7 @@ def compute_twr_index_ls(trades, prices_wide, bm_series):
     return dates_out, mp_index, bm_out, net_exposure_out
 
 
-def compute_long_book_index(trades, prices_wide, dates_out):
+def compute_long_book_index(trades, prices_wide, dates_out, nav_index=None):
     """롱숏 MP에서 롱 북만 떼어낸 지수(2026-10-12 사용자 요청 - "롱만 빼서 수익률, 누적 수익률,
     코스닥 대비 초과수익률"). compute_twr_index_ls와 같은 날짜·같은 매매 반영 규칙(종가 체결,
     그날 매매는 다음날 수익률부터)으로, 매일 전일 보유 롱 종목(경제적 방향이 롱 = 인버스ETF처럼
@@ -638,7 +638,10 @@ def compute_long_book_index(trades, prices_wide, dates_out):
     long_codes = [c for c in codes if EXPOSURE_BETA.get(c, 1.0) > 0]
     shares = {c: 0.0 for c in codes}
     trades_by_date = {d: g for d, g in trades.groupby("date")}
-
+    # nav_index를 주면(2026-12-15 사용자 "롱지수도 롱 + 현금 포트 수익률로 표기해야지") 롱 + 현금 지수:
+    # 숏(선물·인버스)을 빼고 그 자리를 현금으로 본다 = 현금은 'MP 순자산 - 롱 평가액'(화면의 현금 비중과 같음).
+    # 하루 수익률 = 전일 보유 롱 종목 평가액 변화 / 전일 MP 순자산(롱 비중만큼만 반영, 현금 수익 0).
+    # MP는 외부 입출금이 없어 순자산 = 시작 자본 x MP 지수 / 기준값.
     def apply(d):
         if d in trades_by_date:
             for _, row in trades_by_date[d].iterrows():
@@ -659,9 +662,13 @@ def compute_long_book_index(trades, prices_wide, dates_out):
     out = [float(BASE_INDEX)]
     apply(dates_out[0])
     prev = dates_out[0]
-    for d in dates_out[1:]:
+    for i, d in enumerate(dates_out[1:], 1):
         v0, v1 = long_value(prev), long_value(d)
-        out.append(out[-1] * (v1 / v0 if v0 > 0 else 1.0))
+        if nav_index is not None:
+            nav0 = TOTAL_CAPITAL * nav_index[i - 1] / BASE_INDEX
+            out.append(out[-1] * (1 + (v1 - v0) / nav0 if nav0 > 0 else 1.0))
+        else:
+            out.append(out[-1] * (v1 / v0 if v0 > 0 else 1.0))
         apply(d)
         prev = d
     return out
@@ -1494,7 +1501,8 @@ def main_long_short(portfolio, other_portfolios):
 
     holdings, total_eval = compute_holdings_table(trades, latest_prices, prev_prices, name_map, sector_map, show_cash_row=True, cash_mode="long_only")
     dates_out, mp_index, bm_kosdaq, net_exposure = compute_twr_index_ls(trades, prices_wide, kosdaq)
-    long_index = compute_long_book_index(trades, prices_wide, dates_out)   # 롱 북만(숏·현금 제외, 2026-10-12)
+    # 롱 + 현금(숏 제외): 2026-12-15 사용자 "롱지수도 롱 + 현금 포트 수익률로" - 예전 '롱만(현금도 제외)'에서 바꿈
+    long_index = compute_long_book_index(trades, prices_wide, dates_out, nav_index=mp_index)
     _kp = kospi.sort_index().reindex(pd.DatetimeIndex(dates_out).union(kospi.index)).ffill().reindex(dates_out)
     bm_kospi = [float(v) / float(_kp.iloc[0]) * BASE_INDEX for v in _kp] if len(_kp) and pd.notna(_kp.iloc[0]) else []
     bm_kospi_json = json.dumps([round(v, 3) for v in bm_kospi])
@@ -1779,7 +1787,7 @@ TEMPLATE_LS = """<!doctype html>
     <div class="badge mp"><div class="label">{page_name} 지수</div><div class="value">{mp_latest}</div></div>
     <div class="badge bm"><div class="label">코스닥(BM) 지수</div><div class="value">{bm_kosdaq_latest}</div></div>
     <div class="badge bm"><div class="label">코스피 지수(참고)</div><div class="value" style="color:#ffa94d">{bm_kospi_latest}</div></div>
-    <div class="badge long"><div class="label">롱만(숏·현금 제외) 지수</div><div class="value">{long_latest}</div></div>
+    <div class="badge long"><div class="label">롱 + 현금(숏 제외) 지수</div><div class="value">{long_latest}</div></div>
     <div class="badge exposure"><div class="label">NET EXPOSURE(롱비중+숏비중)</div><div class="value">{net_exposure_latest}</div></div>
     <div class="badge mdd"><div class="label">MDD(전체기간 최대낙폭)</div><div class="value">{mdd}</div></div>
   </div>
@@ -1793,16 +1801,16 @@ TEMPLATE_LS = """<!doctype html>
       <thead><tr><th>포트폴리오 자체 수익률</th><th>총 누적(시작일~)</th><th>1일</th><th>1주일</th><th>1개월</th><th>6개월</th><th>1년</th></tr></thead>
       <tbody>
         <tr><td>{page_name}</td><td>{own_total}</td><td>{own_1d}</td><td>{own_1w}</td><td>{own_1m}</td><td>{own_6m}</td><td>{own_1y}</td></tr>
-        <tr><td>롱만(숏 제외)</td><td>{long_total}</td><td>{long_1d}</td><td>{long_1w}</td><td>{long_1m}</td><td>{long_6m}</td><td>{long_1y}</td></tr>
+        <tr><td>롱 + 현금(숏 제외)</td><td>{long_total}</td><td>{long_1d}</td><td>{long_1w}</td><td>{long_1m}</td><td>{long_6m}</td><td>{long_1y}</td></tr>
       </tbody>
     </table>
     <table class="alpha-table">
       <thead><tr><th>구간별 초과성과</th><th>총 누적(시작일~)</th><th>1일</th><th>1주일</th><th>1개월</th><th>6개월</th><th>1년</th></tr></thead>
       <tbody>
         <tr><td>vs 코스닥</td><td>{alpha_kosdaq_total}</td><td>{alpha_kosdaq_1d}</td><td>{alpha_kosdaq_1w}</td><td>{alpha_kosdaq_1m}</td><td>{alpha_kosdaq_6m}</td><td>{alpha_kosdaq_1y}</td></tr>
-        <tr><td>롱만 vs 코스닥</td><td>{alpha_long_total}</td><td>{alpha_long_1d}</td><td>{alpha_long_1w}</td><td>{alpha_long_1m}</td><td>{alpha_long_6m}</td><td>{alpha_long_1y}</td></tr>
+        <tr><td>롱 + 현금 vs 코스닥</td><td>{alpha_long_total}</td><td>{alpha_long_1d}</td><td>{alpha_long_1w}</td><td>{alpha_long_1m}</td><td>{alpha_long_6m}</td><td>{alpha_long_1y}</td></tr>
         <tr><td>vs 코스피</td><td>{alpha_kospi_total}</td><td>{alpha_kospi_1d}</td><td>{alpha_kospi_1w}</td><td>{alpha_kospi_1m}</td><td>{alpha_kospi_6m}</td><td>{alpha_kospi_1y}</td></tr>
-        <tr><td>롱만 vs 코스피</td><td>{alpha_long_kospi_total}</td><td>{alpha_long_kospi_1d}</td><td>{alpha_long_kospi_1w}</td><td>{alpha_long_kospi_1m}</td><td>{alpha_long_kospi_6m}</td><td>{alpha_long_kospi_1y}</td></tr>
+        <tr><td>롱 + 현금 vs 코스피</td><td>{alpha_long_kospi_total}</td><td>{alpha_long_kospi_1d}</td><td>{alpha_long_kospi_1w}</td><td>{alpha_long_kospi_1m}</td><td>{alpha_long_kospi_6m}</td><td>{alpha_long_kospi_1y}</td></tr>
       </tbody>
     </table>
   </div>
@@ -1859,10 +1867,11 @@ TEMPLATE_LS = """<!doctype html>
     보정 없이 실제 매수 그대로입니다.<br><br>
     <b>코스닥150 선물 숏(2026-12-09부터)</b> — 그 전까지는 인버스ETF를 사서 숏을 대신했고, 12/9 종가부터는
     코스닥150 선물을 계약수로 직접 숏합니다(1계약 = 지수 1포인트당 1만원, 표의 수량 = 계약수 x 10,000).
-    선물 가격은 12/9 실제 종가에서 시작해, 매일 KODEX 코스닥150선물인버스의 등락률을 거꾸로 이어 붙여 계산합니다.<br><br>
-    <b>롱만(숏 제외)</b> — 숏(인버스ETF·선물)과 현금을 빼고 롱 종목들만 들고 있었다고 보고 계산한 지수입니다.
-    MP 지수와 같은 방식(일별 TWR 연쇄복리, 그날 매매는 다음날부터 반영)으로, 매일 전일 보유 롱 종목
-    평가액의 변화율만 이어 붙입니다. 롱 종목 선택 자체의 성과(코스닥 대비 초과수익)를 볼 때 씁니다.<br><br>
+    선물 가격은 한경 코스닥150 선물(근월물) 페이지의 장마감 종가를 매일 기록해 씁니다(2026-12-15부터, 12/9는 실제 종가).
+    기록이 빠진 날만 KODEX 코스닥150선물인버스 등락률을 거꾸로 이어 메우고, 월물이 바뀌는 날은 등락률로 이어 붙입니다.<br><br>
+    <b>롱 + 현금(숏 제외)</b> — 숏(인버스ETF·선물)만 빼고, 그 자리를 현금으로 본 지수입니다(현금 = MP 순자산 − 롱 평가액, 표의 현금 비중과 같음).
+    하루 수익률 = 전일 보유 롱 종목 평가액 변화 ÷ 전일 MP 순자산이라 롱 비중만큼만 반영됩니다(롱 비중 × 롱 종목 수익률).
+    MP 1일 수익률 − 이 값 = 숏의 기여입니다. 2026-12-15 전에는 현금까지 뺀 '롱만' 지수였습니다.<br><br>
     <b>MDD</b> — 편입 시작일 이후 지금까지 지수가 직전 최고점 대비 가장 많이 빠졌던 낙폭(%).<br><br>
     <b>연율화 표준편차</b> — 일별수익률의 표본표준편차 × &radic;252. MP 자체의 변동성(위험)을
     나타내는 가장 기본적인 지표입니다.<br><br>
@@ -1896,7 +1905,7 @@ const SERIES = [
   {{ label: '{page_name}', data: mpIndex, color: '#ff8787', width: 2 }},
   {{ label: '코스닥(BM)', data: bmKosdaqIndex, color: '#4dabf7', width: 2, dash: [5,3] }},
   {{ label: '코스피(참고)', data: bmKospiIndex, color: '#ffa94d', width: 1.6, dash: [2,3] }},
-  {{ label: '롱만(숏 제외)', data: longIndex, color: '#39ff14', width: 1.6 }},
+  {{ label: '롱 + 현금(숏 제외)', data: longIndex, color: '#39ff14', width: 1.6 }},
 ];
 {period_js}
 
