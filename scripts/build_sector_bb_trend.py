@@ -70,7 +70,8 @@ def main():
                      "cap": caps.get(c), "L": s,
                      "tr": None if not np.isfinite(t) else round(float(t), 2),
                      "pb": None if not np.isfinite(pb[c]) else round(float(pb[c]), 1), "tw": tw})
-    data = {"asof": dates[-1], "weeks": weeks, "rows": rows}
+    wi = pd.factorize(wkey)[0].tolist()                       # 일별 날짜 -> 주 번호(종목 차트용, 종목 볼린저 페이지와 같음)
+    data = {"asof": dates[-1], "weeks": weeks, "rows": rows, "dates": dates, "wi": wi, "wl": wlab, "ver": datetime.now().strftime("%Y%m%d%H%M")}
     html = TEMPLATE.replace("__DATA__", json.dumps(data, ensure_ascii=False, separators=(",", ":"))) \
         .replace("__ASOF__", dates[-1]).replace("__UPDATED__", datetime.now().strftime("%Y-%m-%d %H:%M"))
     with open(OUT_PATH, "w", encoding="utf-8") as f:
@@ -118,6 +119,13 @@ TEMPLATE = r"""<!doctype html>
   .cw { position:relative; height:240px; margin-bottom:10px; }
   .slist { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:4px 14px; font-size:12px; }
   .slist div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .slist div.it { cursor:pointer; border-radius:4px; padding:1px 3px; } .slist div.it:hover { background:#1a1f28; }
+  #ov { display:none; position:fixed; inset:0; background:rgba(0,0,0,.7); z-index:50; overflow:auto; } #ov.open { display:block; }
+  #pn { background:#12151b; border:1px solid #2a2e37; border-radius:12px; max-width:1000px; margin:30px auto; padding:16px 18px; }
+  #pn h2 { font-size:17px; margin:0 0 4px 0; } #pn .info { font-size:12px; color:#9aa0a6; margin-bottom:10px; line-height:1.6; }
+  .phead { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; }
+  .pbtn button, .pbtn a { background:#2a2e37; color:#e6e6e6; border:0; border-radius:6px; padding:6px 12px; cursor:pointer; margin-left:4px; font-family:inherit; font-size:12px; text-decoration:none; display:inline-block; }
+  .cw.big { height:360px; } .lg { font-size:11px; color:#9aa0a6; margin:4px 0 8px 0; line-height:1.7; } .lg b { font-weight:normal; }
   .note { font-size:12px; color:#9aa0a6; line-height:1.7; background:#12151b; border:1px solid #23262e; border-radius:12px; padding:14px 16px; }
   .note table { width:auto; margin:6px 0; } .note td, .note th { padding:3px 10px; }
   @media (max-width: 640px) { body { padding:14px; } .bar3 { width:70px; } }
@@ -138,6 +146,15 @@ TEMPLATE = r"""<!doctype html>
   <div class="desc" id="mktline"></div>
   <div class="tblwrap"><table id="tbl"></table></div>
 </div>
+
+<div id="ov"><div id="pn">
+  <div class="phead"><div><h2 id="pt"></h2><div class="info" id="pi"></div></div>
+    <div class="pbtn"><button id="pv">← 이전</button><button id="nx">다음 →</button><a id="full" target="_blank">봉 차트·기간 조절 ↗</a><button id="cl">닫기</button></div></div>
+  <div class="cw big"><canvas id="pc"></canvas></div>
+  <div class="lg"><b style="color:#e6e6e6">━ 주봉 종가</b> · <b style="color:#ffa94d">┅ 20주 중심선</b> · <b style="color:#748ffc">━ 상단·하단(±2σ)</b> ·
+    아래 막대 = 그 주 밴드 방향(<b style="color:#ff8787">빨강 상승</b> / 회색 완만 / <b style="color:#74a7ff">파랑 하락</b>, 4주 중심선 변화 ÷ 20주 평균 σ가 ±0.25 밖이면 방향 있음)</div>
+  <div class="cw" style="height:110px"><canvas id="pc2"></canvas></div>
+</div></div>
 
 <div class="note">
   <b>분류</b>(위에서부터 먼저 걸리는 것) · 종목 밴드 방향은 종목 볼린저 페이지와 같습니다: (20주 중심선 − 4주 전 중심선) ÷ 최근 20주 평균 σ가 +0.25 이상 상승, −0.25 이하 하락, 그 사이 완만.<br>
@@ -167,6 +184,7 @@ const K = {up:['상승 추세','k_up'], rb:['반등','k_rb'], mx:['혼조','k_mx
 const KORD = ['up','rb','mx','fd','dn'];
 const TD = {u:['상승','tu'], f:['완만','tf'], d:['하락','tdn']};
 const MIN_N = 8;
+let CURL = [], SI = -1, pch = null, pch2 = null;
 let kf = '', sortK = 'net', sortDir = -1, openS = null, chart = null;
 const f0 = v => v==null ? '-' : v.toFixed(0);
 const pc = (v, d=0) => v==null||isNaN(v) ? '<span class="sub">-</span>' : `<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${v.toFixed(d)}</span>`;
@@ -240,13 +258,21 @@ function render() {
   document.querySelectorAll('#tbl th').forEach(th => th.onclick = () => { const k = th.dataset.k; if (k==='bar'||k==='sp') return;
     if (k===sortK) sortDir = -sortDir; else { sortK = k; sortDir = (k==='s'||k==='kind'||k==='prev') ? 1 : -1; } render(); });
   document.querySelectorAll('#tbl tr.sr').forEach(tr => tr.onclick = () => { openS = openS===tr.dataset.s ? null : tr.dataset.s; render(); });
-  if (openS) { const x = S.find(y => y.s===openS); if (x) drawChart(x, M); }
+  if (openS) { const x = S.find(y => y.s===openS); if (x) drawChart(x, M);
+    document.querySelectorAll('.slist .it').forEach(el => el.onclick = e => { e.stopPropagation(); openStock(+el.dataset.j); }); }
 }
 function detail(x) {
   const rs = x.rs.filter(r => r.L[W-1] !== '-').sort((a,b) => (b.tr??-9) - (a.tr??-9));
   const item = r => { const t = TD[r.L[W-1]]; const f = r.L[W-1]==='d' && r.pb!=null && r.pb>=50;
     return `<div><span class="tag ${t[1]}">${t[0]}</span> ${r.n} <span class="sub">${r.tr==null?'':(r.tr>0?'+':'')+r.tr.toFixed(2)} · ${r.tw}주째 · %B ${r.pb==null?'-':r.pb.toFixed(0)}${r.cap!=null?' · '+r.cap.toLocaleString()+'억':''}</span>${f?' <span class="tag fl">반등 주의</span>':''}</div>`; };
-  return `<div class="desc"><b>${x.s}</b> 상승·하락 밴드 종목 비중 추이(최근 ${W}주) · 종목은 방향 점수 높은 순</div><div class="cw"><canvas id="sc"></canvas></div><div class="slist">${rs.map(item).join('')}</div>`;
+  CURL = rs;
+  return `<div class="desc"><b>${x.s}</b> 섹터 안 종목들의 밴드 방향 비중 추이(최근 ${W}주, 매주 그 주 기준으로 다시 센 값)</div><div class="cw"><canvas id="sc"></canvas></div>
+    <div class="lg"><b style="color:#ff8787">━ 빨강 = 상승 밴드 종목 비중(%)</b> · <b style="color:#74a7ff">━ 파랑 = 하락 밴드 종목 비중(%)</b> ·
+      <b style="color:#ffd43b">━ 노랑 = 순(빨강 − 파랑)</b>: 0 위면 상승 종목이 더 많고 아래면 하락 종목이 더 많음. 노랑이 4주 동안 +20 넘게 오르면 '반등', −20 넘게 내리면 '꺾임' ·
+      <b style="color:#adb5bd">┅ 회색 점선 = 시장 전체 순</b>(필터 안 전 종목): 노랑이 회색 위면 시장보다 강한 섹터 ·
+      빨강이 50을 넘으면 '상승 추세', 파랑이 50을 넘으면 '하락 추세'. 완만 비중 = 100 − 빨강 − 파랑.</div>
+    <div class="desc">종목(방향 점수 높은 순) · <b>종목을 누르면 그 종목의 주봉 볼린저 밴드</b>가 열립니다</div>
+    <div class="slist">${rs.map((r,j) => item(r).replace('<div>', `<div class="it" data-j="${j}">`)).join('')}</div>`;
 }
 function drawChart(x, M) {
   if (chart) chart.destroy();
@@ -258,6 +284,60 @@ function drawChart(x, M) {
       scales:{x:{ticks:{color:'#9aa0a6', maxTicksLimit:10, maxRotation:0, font:{size:10}}, grid:{color:'#23262e'}},
               y:{min:-100, max:100, ticks:{color:'#9aa0a6', font:{size:10}}, grid:{color:'#23262e'}}}}});
 }
+// ---- 종목 주봉 볼린저 차트(종목 볼린저 페이지와 같은 json) ----
+const cache = {};
+function loadJ(r) {
+  if (cache[r.c]) return Promise.resolve(cache[r.c]);
+  return fetch(`bollinger_stock_data/${r.c}.json?t=${D.ver}`).then(x => x.json()).then(j => {
+    const L = D.dates.length, e0 = j.d ? D.dates.indexOf(j.d) : L - 1, E = e0 < 0 ? L - 1 : e0;
+    const c = Array(L).fill(null); j.c.forEach((v, i) => { const t = E - j.c.length + 1 + i; if (t >= 0) c[t] = v; });
+    const NW = D.wl.length, w = Array(NW).fill(null);
+    for (let i = 0; i < L; i++) if (c[i] != null) w[D.wi[i]] = c[i];
+    return (cache[r.c] = w);
+  });
+}
+function bandsW(c, n, k) {
+  const L = c.length, mid = Array(L).fill(null), up = Array(L).fill(null), lo = Array(L).fill(null), sd = Array(L).fill(null);
+  for (let i = n - 1; i < L; i++) { let s = 0, s2 = 0, ok = true;
+    for (let j = i - n + 1; j <= i; j++) { const v = c[j]; if (v == null) { ok = false; break; } s += v; s2 += v * v; }
+    if (!ok) continue; const m = s / n, q = Math.sqrt(Math.max(0, s2 / n - m * m)); mid[i] = m; up[i] = m + k * q; lo[i] = m - k * q; sd[i] = q; }
+  // 방향 점수 = (중심선 - 4주 전) / 최근 20주 평균 σ (평균은 값 있는 주가 10개 이상일 때)
+  const sc = Array(L).fill(null);
+  for (let i = 0; i < L; i++) { if (mid[i]==null || i < 4 || mid[i-4]==null) continue;
+    let s = 0, m = 0; for (let j = Math.max(0, i - n + 1); j <= i; j++) if (sd[j] != null) { s += sd[j]; m++; }
+    if (m >= 10 && s > 0) sc[i] = (mid[i] - mid[i-4]) / (s / m); }
+  return {mid, up, lo, sc};
+}
+function openStock(j) {
+  if (j < 0 || j >= CURL.length) return; SI = j; const r = CURL[j];
+  loadJ(r).then(c => {
+    const b = bandsW(c, 20, 2), lab = D.wl.map(d => d.slice(2)), t = TD[r.L[W-1]];
+    $('pt').innerHTML = `${r.n} <span class="sub" style="font-size:13px">${r.c} · ${r.m==='P'?'코스피':'코스닥'} · ${r.s}</span> 밴드 <span class="tag ${t[1]}">${t[0]}</span>`;
+    const last = c.length - 1;
+    $('pi').innerHTML = `방향 점수 ${r.tr==null?'-':(r.tr>0?'+':'')+r.tr.toFixed(2)} · ${r.tw}주째 · %B ${r.pb==null?'-':r.pb.toFixed(0)} · 주 종가 ${c[last]==null?'-':Math.round(c[last]).toLocaleString()}`
+      + ` · 상단 ${b.up[last]==null?'-':Math.round(b.up[last]).toLocaleString()} / 중심 ${b.mid[last]==null?'-':Math.round(b.mid[last]).toLocaleString()} / 하단 ${b.lo[last]==null?'-':Math.round(b.lo[last]).toLocaleString()}`
+      + (r.cap!=null ? ` · 시총 ${r.cap.toLocaleString()}억` : '') + ` · ${j+1} / ${CURL.length}` + (r.L[W-1]==='d' && r.pb>=50 ? ' <span class="tag fl">반등 주의</span>' : '');
+    $('full').href = `bollinger_stocks.html#${r.c}`;
+    if (pch) pch.destroy(); if (pch2) pch2.destroy();
+    const ln = (label, data, color, dash, w) => ({label, data, borderColor:color, backgroundColor:color, borderDash:dash||[], borderWidth:w||1.4, pointRadius:0, spanGaps:false, tension:0});
+    const xs = {ticks:{color:'#9aa0a6', maxTicksLimit:10, maxRotation:0, font:{size:10}}, grid:{color:'#23262e'}};
+    pch = new Chart($('pc'), {type:'line', data:{labels:lab, datasets:[ln('상단', b.up, '#748ffc'), ln('하단', b.lo, '#748ffc'), ln('중심선', b.mid, '#ffa94d', [5,3], 1.6), ln('주봉 종가', c, '#e6e6e6', [], 1.8)]},
+      options:{responsive:true, maintainAspectRatio:false, animation:false, interaction:{mode:'index', intersect:false},
+        plugins:{legend:{display:false}, tooltip:{callbacks:{label: x => `${x.dataset.label}: ${x.parsed.y==null?'-':Math.round(x.parsed.y).toLocaleString()}`}}},
+        scales:{x:xs, y:{ticks:{color:'#9aa0a6', font:{size:10}}, grid:{color:'#23262e'}}}}});
+    pch2 = new Chart($('pc2'), {type:'bar', data:{labels:lab, datasets:[{label:'방향 점수', data:b.sc,
+        backgroundColor:b.sc.map(v => v==null ? '#2a2e37' : v>=0.25 ? '#ff6b6b' : v<=-0.25 ? '#4dabf7' : '#495057')}]},
+      options:{responsive:true, maintainAspectRatio:false, animation:false, plugins:{legend:{display:false}, tooltip:{callbacks:{label: x => `방향 점수 ${x.parsed.y==null?'-':x.parsed.y.toFixed(2)}`}}},
+        scales:{x:{...xs, ticks:{...xs.ticks, display:false}}, y:{ticks:{color:'#9aa0a6', font:{size:10}}, grid:{color:'#23262e'}}}}});
+    $('ov').classList.add('open');
+  }).catch(() => { $('pt').textContent = r.n; $('pi').textContent = '차트 데이터를 불러오지 못했습니다'; $('ov').classList.add('open'); });
+}
+const closeS = () => $('ov').classList.remove('open');
+$('cl').onclick = closeS; $('pv').onclick = () => openStock(SI - 1); $('nx').onclick = () => openStock(SI + 1);
+$('ov').onclick = e => { if (e.target.id === 'ov') closeS(); };
+document.addEventListener('keydown', e => { if (!$('ov').classList.contains('open')) return;
+  if (e.key === 'Escape') closeS(); else if (e.key === 'ArrowLeft') openStock(SI - 1); else if (e.key === 'ArrowRight') openStock(SI + 1); });
+
 ['mkt','cap'].forEach(id => $(id).addEventListener('input', render));
 render();
 </script>
