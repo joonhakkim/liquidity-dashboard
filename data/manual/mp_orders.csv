@@ -1,4 +1,4 @@
-﻿date,portfolio,action,name,code,pct,note,processed
+date,portfolio,action,name,code,pct,note,processed
 2026-09-29,mingu_mp,increase_pct,비나텍,126340,3.0,,2026-09-29T20:06:04.498563
 2026-09-16,mingu_mp,increase_pct,아이티센글로벌,124500,3.0,,2026-09-17T07:50:08.458094
 2026-09-16,mingu_mp,new_entry_pct,비나텍,126340,3.0,,2026-09-17T07:50:08.458094
@@ -1029,3 +1029,7 @@
 2026-12-15,shield_mp,exit,현대백화점,069960,,,2026-12-15T20:08:39.266334
 2026-12-15,shield_mp,exit,신세계,004170,,,2026-12-15T20:08:39.266334
 2026-12-15,shield_mp,new_entry_pct,나이스정보통신,036800,5.0,,2026-12-15T20:08:39.266334
+2026-12-16,troy_mp,exit,가온전선,000500,,,
+2026-12-16,troy_mp,increase_pct,비나텍,126340,1.0,,
+2026-12-16,troy_mp,exit,삼성증권,016360,,,
+2026-12-16,troy_mp,new_entry_pct,노타,486990,2.0,,
