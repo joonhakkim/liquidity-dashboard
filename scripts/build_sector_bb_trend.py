@@ -57,7 +57,7 @@ def main():
         s = "".join(lab[c].values)
         if s.strip("-") == "":
             continue
-        sec = sectors.get(c, ("미분류", ""))[0]
+        sec, src = sectors.get(c, ("미분류", ""))
         last = lab[c].values[-1]
         tw = 0
         if last != "-":
@@ -67,7 +67,7 @@ def main():
                 tw += 1
         t = tsc[c].iloc[-1]
         rows.append({"c": c, "n": meta.at[c, "name"], "s": sec, "m": "P" if meta.at[c, "market"] == "KOSPI" else "Q",
-                     "cap": caps.get(c), "L": s,
+                     "cap": caps.get(c), "L": s, "u": 1 if src == "U" else 0,
                      "tr": None if not np.isfinite(t) else round(float(t), 2),
                      "pb": None if not np.isfinite(pb[c]) else round(float(pb[c]), 1), "tw": tw})
     wi = pd.factorize(wkey)[0].tolist()                       # 일별 날짜 -> 주 번호(종목 차트용, 종목 볼린저 페이지와 같음)
@@ -113,7 +113,7 @@ TEMPLATE = r"""<!doctype html>
   .k_up { background:#c92a2a; color:#fff; } .k_rb { background:#5c2b2b; color:#ffc9c9; } .k_mx { background:#2a2e37; color:#c9ced6; }
   .k_fd { background:#1f3256; color:#c5d8ff; } .k_dn { background:#1c5bd6; color:#fff; } .k_na { background:#1a1d24; color:#6b7280; }
   .tu { background:#5c2b2b; color:#ffc9c9; } .tf { background:#2a2e37; color:#c9ced6; } .tdn { background:#1f3256; color:#c5d8ff; } .fl { background:#e8590c; color:#fff; }
-  .bar3 { display:inline-flex; width:120px; height:9px; border-radius:3px; overflow:hidden; vertical-align:middle; background:#23262e; }
+  .bar3 { display:inline-flex; width:100px; height:9px; border-radius:3px; overflow:hidden; vertical-align:middle; background:#23262e; }
   .bar3 i { display:block; height:100%; }
   .detail td { background:#0f1115; text-align:left; white-space:normal; padding:12px; }
   .cw { position:relative; height:240px; margin-bottom:10px; }
@@ -126,6 +126,12 @@ TEMPLATE = r"""<!doctype html>
   .phead { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; }
   .pbtn button, .pbtn a { background:#2a2e37; color:#e6e6e6; border:0; border-radius:6px; padding:6px 12px; cursor:pointer; margin-left:4px; font-family:inherit; font-size:12px; text-decoration:none; display:inline-block; }
   .cw.big { height:360px; } .lg { font-size:11px; color:#9aa0a6; margin:4px 0 8px 0; line-height:1.7; } .lg b { font-weight:normal; }
+  .halves { display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:start; }
+  .half { min-width:0; } .half h2 { font-size:15px; margin:0 0 4px 0; }
+  .half .cards { grid-template-columns:repeat(auto-fit, minmax(105px, 1fr)); gap:8px; } .half .card { padding:9px 10px; } .half .card .val { font-size:17px; }
+  .half .card .nm { max-height:34px; font-size:10.5px; }
+  .b3n { font-size:10px; color:#7c828b; display:block; margin-top:1px; }
+  @media (max-width: 1350px) { .halves { grid-template-columns:1fr; } }
   .note { font-size:12px; color:#9aa0a6; line-height:1.7; background:#12151b; border:1px solid #23262e; border-radius:12px; padding:14px 16px; }
   .note table { width:auto; margin:6px 0; } .note td, .note th { padding:3px 10px; }
   @media (max-width: 640px) { body { padding:14px; } .bar3 { width:70px; } }
@@ -142,9 +148,15 @@ TEMPLATE = r"""<!doctype html>
     <select id="cap"><option value="0" selected>시총 전체</option><option value="1000">1,000억 이상</option><option value="2000">2,000억 이상</option><option value="5000">5,000억 이상</option></select>
     <span class="sub">섹터 종목 8개 미만은 분류하지 않음 · 검증은 '시총 전체' 기준</span>
   </div>
-  <div class="cards" id="cards"></div>
-  <div class="desc" id="mktline"></div>
-  <div class="tblwrap"><table id="tbl"></table></div>
+  <div class="desc" id="mktline" style="margin-bottom:0"></div>
+</div>
+<div class="halves">
+  <div class="box half" id="hU"><h2>우리 유니버스 섹터 <span class="sub" id="cntU"></span></h2>
+    <div class="desc">'섹터 정리' 파일(우리 유니버스)에 있는 종목을 그 파일의 섹터로 묶은 것</div>
+    <div class="cards" id="cards_U"></div><div class="tblwrap"><table id="tbl_U"></table></div></div>
+  <div class="box half" id="hN"><h2>네이버 업종 섹터 <span class="sub" id="cntN"></span></h2>
+    <div class="desc">우리 유니버스에 없는 나머지 종목을 네이버 업종으로 묶은 것(한 종목은 한쪽에만 들어감)</div>
+    <div class="cards" id="cards_N"></div><div class="tblwrap"><table id="tbl_N"></table></div></div>
 </div>
 
 <div id="ov"><div id="pn">
@@ -185,7 +197,8 @@ const KORD = ['up','rb','mx','fd','dn'];
 const TD = {u:['상승','tu'], f:['완만','tf'], d:['하락','tdn']};
 const MIN_N = 8;
 let CURL = [], SI = -1, pch = null, pch2 = null;
-let kf = '', sortK = 'net', sortDir = -1, openS = null, chart = null;
+const HS = {U:{kf:'', sortK:'net', sortDir:-1, openS:null, chart:null, S:[]}, N:{kf:'', sortK:'net', sortDir:-1, openS:null, chart:null, S:[]}};
+let M = null;
 const f0 = v => v==null ? '-' : v.toFixed(0);
 const pc = (v, d=0) => v==null||isNaN(v) ? '<span class="sub">-</span>' : `<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${v.toFixed(d)}</span>`;
 
@@ -207,7 +220,7 @@ function agg(rs) {
   return {n, up, dn, fl, net, kind};
 }
 function spark(a, b) {
-  const v = a.slice(-26), w = 120, h = 26, lo = -100, hi = 100;
+  const v = a.slice(-26), w = 90, h = 26, lo = -100, hi = 100;
   const y = x => (h - (x - lo) / (hi - lo) * h).toFixed(1);
   const path = arr => arr.map((x,i) => x==null ? '' : `${i && arr[i-1]!=null ? 'L' : 'M'}${(i/(arr.length-1)*w).toFixed(1)},${y(x)}`).join('');
   return `<svg width="${w}" height="${h}" style="vertical-align:middle"><line x1="0" x2="${w}" y1="${y(0)}" y2="${y(0)}" stroke="#2a2e37"/>`
@@ -216,57 +229,63 @@ function spark(a, b) {
 }
 function runLen(kind) { const last = kind[W-1]; let k = 0; for (let i = W-1; i >= 0 && kind[i]===last; i--) k++; return k; }
 
+function sectorsOf(R, Mk) {
+  const by = {}; R.forEach(r => (by[r.s] = by[r.s] || []).push(r));
+  return Object.entries(by).filter(([s]) => s !== '미분류').map(([s, rs]) => {
+    const a = agg(rs), i = W-1;
+    return {s, rs, a, kind: a.kind[i], prev: a.kind[i-1], run: runLen(a.kind), n: a.n[i], up: a.up[i], fl: a.fl[i], dn: a.dn[i], net: a.net[i],
+            d4: a.net[i]!=null && a.net[i-4]!=null ? a.net[i] - a.net[i-4] : null, rel: a.net[i]!=null && Mk.net[i]!=null ? a.net[i] - Mk.net[i] : null,
+            fail: rs.filter(r => r.L[W-1]==='d' && r.pb!=null && r.pb>=50).length};
+  }).filter(x => x.n > 0);
+}
 function render() {
   const mkt = $('mkt').value, minCap = +$('cap').value;
   const R = D.rows.filter(r => (!mkt || r.m===mkt) && (minCap<=0 || (r.cap!=null && r.cap>=minCap)));
-  const M = agg(R);
-  const by = {}; R.forEach(r => (by[r.s] = by[r.s] || []).push(r));
-  const S = Object.entries(by).filter(([s]) => s !== '미분류').map(([s, rs]) => {
-    const a = agg(rs), i = W-1;
-    return {s, rs, a, kind: a.kind[i], prev: a.kind[i-1], run: runLen(a.kind), n: a.n[i], up: a.up[i], fl: a.fl[i], dn: a.dn[i], net: a.net[i],
-            d4: a.net[i]!=null && a.net[i-4]!=null ? a.net[i] - a.net[i-4] : null, rel: a.net[i]!=null && M.net[i]!=null ? a.net[i] - M.net[i] : null,
-            fail: rs.filter(r => r.L[W-1]==='d' && r.pb!=null && r.pb>=50).length};
-  }).filter(x => x.n > 0);
+  M = agg(R);
   const i = W-1, md4 = M.net[i] - M.net[i-4];
-  $('mktline').innerHTML = `<b>필터 안 전체 ${M.n[i].toLocaleString()}종목</b> · 상승 ${M.up[i].toFixed(0)}% · 완만 ${M.fl[i].toFixed(0)}% · 하락 ${M.dn[i].toFixed(0)}% · 순 ${pc(M.net[i])}%p (4주 변화 ${pc(md4)}%p) · 시장 전체 분류 <span class="tag ${K[M.kind[i]][1]}">${K[M.kind[i]][0]}</span> · 기준일 ${D.asof}`;
-  const cnt = k => S.filter(x => x.kind===k);
-  $('cards').innerHTML = KORD.map(k => { const xs = cnt(k).sort((a,b) => b.net - a.net);
-    return `<div class="card ${kf===k?'active':''}" data-k="${k}"><span class="tag ${K[k][1]}">${K[k][0]}</span><div class="val">${xs.length}</div><div class="nm">${xs.slice(0,8).map(x=>x.s).join(', ') || '<span class="sub">없음</span>'}</div></div>`; }).join('')
-    + `<div class="card ${kf===''?'active':''}" data-k="">전체 섹터<div class="val">${S.filter(x=>x.kind!=='na').length}</div><div class="nm">분류 안 됨(8종목 미만) ${cnt('na').length}</div></div>`;
-  document.querySelectorAll('#cards .card').forEach(el => el.onclick = () => { kf = el.dataset.k; openS = null; render(); });
-
-  let L = S.filter(x => !kf || x.kind===kf);
-  const ko = {up:0, rb:1, mx:2, fd:3, dn:4, na:5};
-  L.sort((a,b) => { if ((a.kind==='na') !== (b.kind==='na')) return a.kind==='na' ? 1 : -1;
-    let x = a[sortK], y = b[sortK];
-    if (sortK==='kind' || sortK==='prev') { x = ko[x]; y = ko[y]; }
-    if (sortK==='s') return a.s.localeCompare(b.s,'ko') * sortDir;
-    if (x==null && y==null) return 0; if (x==null) return 1; if (y==null) return -1; return (x - y) * sortDir; });
-  const COLS = [['s','섹터'],['kind','분류'],['run','분류 지속(주)'],['prev','지난주'],['n','종목수'],['bar','상승·완만·하락'],['up','상승%'],['fl','완만%'],['dn','하락%'],
-                ['net','순(상승−하락)'],['d4','4주 변화'],['rel','시장 대비 순'],['fail','반등 주의'],['sp','순 추이(26주, 점선=시장)']];
-  let h = '<tr>' + COLS.map(([k,l]) => `<th data-k="${k}" class="${k===sortK?'sorted':''}">${l}${k===sortK?(sortDir<0?' ▼':' ▲'):''}</th>`).join('') + '</tr>';
-  L.forEach(x => {
-    const t = K[x.kind], p = K[x.prev] || K.na;
-    h += `<tr class="sr ${x.kind==='na'?'dim':''} ${openS===x.s?'open':''}" data-s="${x.s}"><td><b>${x.s}</b></td><td><span class="tag ${t[1]}">${t[0]}</span></td>
-      <td>${x.kind==='na'?'-':x.run}</td><td>${x.prev===x.kind?'<span class="sub">같음</span>':`<span class="tag ${p[1]}">${p[0]}</span>`}</td><td>${x.n}</td>
-      <td><span class="bar3"><i style="width:${x.up}%;background:#e03131"></i><i style="width:${x.fl}%;background:#495057"></i><i style="width:${x.dn}%;background:#1c7ed6"></i></span></td>
-      <td>${f0(x.up)}</td><td>${f0(x.fl)}</td><td>${f0(x.dn)}</td><td>${pc(x.net)}</td><td>${pc(x.d4)}</td><td>${pc(x.rel)}</td>
-      <td>${x.fail||'<span class="sub">-</span>'}</td><td>${spark(x.a.net, M.net)}</td></tr>`;
-    if (openS === x.s) h += `<tr class="detail"><td colspan="${COLS.length}">${detail(x)}</td></tr>`;
-  });
-  $('tbl').innerHTML = h;
-  document.querySelectorAll('#tbl th').forEach(th => th.onclick = () => { const k = th.dataset.k; if (k==='bar'||k==='sp') return;
-    if (k===sortK) sortDir = -sortDir; else { sortK = k; sortDir = (k==='s'||k==='kind'||k==='prev') ? 1 : -1; } render(); });
-  document.querySelectorAll('#tbl tr.sr').forEach(tr => tr.onclick = () => { openS = openS===tr.dataset.s ? null : tr.dataset.s; render(); });
-  if (openS) { const x = S.find(y => y.s===openS); if (x) drawChart(x, M);
-    document.querySelectorAll('.slist .it').forEach(el => el.onclick = e => { e.stopPropagation(); openStock(+el.dataset.j); }); }
+  $('mktline').innerHTML = `<b>필터 안 전체 ${M.n[i].toLocaleString()}종목</b>(양쪽 합) · 상승 ${M.up[i].toFixed(0)}% · 완만 ${M.fl[i].toFixed(0)}% · 하락 ${M.dn[i].toFixed(0)}% · 순 ${pc(M.net[i])}%p (4주 변화 ${pc(md4)}%p) · 시장 전체 분류 <span class="tag ${K[M.kind[i]][1]}">${K[M.kind[i]][0]}</span> · 기준일 ${D.asof} · '시장 대비'는 양쪽 모두 이 전체 값 기준`;
+  ['U','N'].forEach(h => { const Rh = R.filter(r => r.u === (h==='U' ? 1 : 0));
+    HS[h].S = sectorsOf(Rh, M); $('cnt'+h).textContent = `· ${Rh.filter(r => r.L[W-1] !== '-').length.toLocaleString()}종목`; renderHalf(h); });
 }
-function detail(x) {
+function renderHalf(h) {
+  const st = HS[h], S = st.S;
+  const cnt = k => S.filter(x => x.kind===k);
+  $('cards_'+h).innerHTML = KORD.map(k => { const xs = cnt(k).sort((a,b) => b.net - a.net);
+    return `<div class="card ${st.kf===k?'active':''}" data-k="${k}"><span class="tag ${K[k][1]}">${K[k][0]}</span><div class="val">${xs.length}</div><div class="nm">${xs.slice(0,6).map(x=>x.s).join(', ') || '<span class="sub">없음</span>'}</div></div>`; }).join('')
+    + `<div class="card ${st.kf===''?'active':''}" data-k="">전체<div class="val">${S.filter(x=>x.kind!=='na').length}</div><div class="nm">8종목 미만 ${cnt('na').length}</div></div>`;
+  document.querySelectorAll(`#cards_${h} .card`).forEach(el => el.onclick = () => { st.kf = el.dataset.k; st.openS = null; renderHalf(h); });
+  let L = S.filter(x => !st.kf || x.kind===st.kf);
+  const ko = {up:0, rb:1, mx:2, fd:3, dn:4, na:5}, sk = st.sortK;
+  L.sort((a,b) => { if ((a.kind==='na') !== (b.kind==='na')) return a.kind==='na' ? 1 : -1;
+    if (sk==='s') return a.s.localeCompare(b.s,'ko') * st.sortDir;
+    let x = a[sk], y = b[sk]; if (sk==='kind') { x = ko[x]; y = ko[y]; }
+    if (x==null && y==null) return 0; if (x==null) return 1; if (y==null) return -1; return (x - y) * st.sortDir; });
+  const COLS = [['s','섹터'],['kind','분류'],['run','지속(주)'],['n','종목'],['up','상승·완만·하락%'],['net','순'],['d4','4주 변화'],['rel','시장 대비'],['fail','반등 주의'],['sp','순 26주(점선=시장)']];
+  let t = '<tr>' + COLS.map(([k,l]) => `<th data-k="${k}" class="${k===sk?'sorted':''}">${l}${k===sk?(st.sortDir<0?' ▼':' ▲'):''}</th>`).join('') + '</tr>';
+  L.forEach(x => {
+    const kk = K[x.kind], p = K[x.prev] || K.na;
+    t += `<tr class="sr ${x.kind==='na'?'dim':''} ${st.openS===x.s?'open':''}" data-s="${x.s}"><td><b>${x.s}</b></td>
+      <td><span class="tag ${kk[1]}">${kk[0]}</span>${x.prev!==x.kind && x.kind!=='na' ? `<span class="b3n">지난주 ${p[0]}</span>` : ''}</td>
+      <td>${x.kind==='na'?'-':x.run}</td><td>${x.n}</td>
+      <td><span class="bar3"><i style="width:${x.up}%;background:#e03131"></i><i style="width:${x.fl}%;background:#495057"></i><i style="width:${x.dn}%;background:#1c7ed6"></i></span><span class="b3n">${f0(x.up)} · ${f0(x.fl)} · ${f0(x.dn)}</span></td>
+      <td>${pc(x.net)}</td><td>${pc(x.d4)}</td><td>${pc(x.rel)}</td><td>${x.fail||'<span class="sub">-</span>'}</td><td>${spark(x.a.net, M.net)}</td></tr>`;
+    if (st.openS === x.s) t += `<tr class="detail"><td colspan="${COLS.length}">${detail(x, h)}</td></tr>`;
+  });
+  $('tbl_'+h).innerHTML = t;
+  document.querySelectorAll(`#tbl_${h} th`).forEach(th => th.onclick = () => { const k = th.dataset.k; if (k==='sp') return;
+    if (k===st.sortK) st.sortDir = -st.sortDir; else { st.sortK = k; st.sortDir = (k==='s'||k==='kind') ? 1 : -1; } renderHalf(h); });
+  document.querySelectorAll(`#tbl_${h} tr.sr`).forEach(tr => tr.onclick = () => { st.openS = st.openS===tr.dataset.s ? null : tr.dataset.s; renderHalf(h); });
+  if (st.chart) { st.chart.destroy(); st.chart = null; }
+  if (st.openS) { const x = S.find(y => y.s===st.openS);
+    if (x) { st.chart = drawChart(x, 'sc_'+h); const rs = st.list;
+      document.querySelectorAll(`#tbl_${h} .slist .it`).forEach(el => el.onclick = e => { e.stopPropagation(); CURL = rs; openStock(+el.dataset.j); }); } }
+}
+function detail(x, h) {
   const rs = x.rs.filter(r => r.L[W-1] !== '-').sort((a,b) => (b.tr??-9) - (a.tr??-9));
   const item = r => { const t = TD[r.L[W-1]]; const f = r.L[W-1]==='d' && r.pb!=null && r.pb>=50;
     return `<div><span class="tag ${t[1]}">${t[0]}</span> ${r.n} <span class="sub">${r.tr==null?'':(r.tr>0?'+':'')+r.tr.toFixed(2)} · ${r.tw}주째 · %B ${r.pb==null?'-':r.pb.toFixed(0)}${r.cap!=null?' · '+r.cap.toLocaleString()+'억':''}</span>${f?' <span class="tag fl">반등 주의</span>':''}</div>`; };
-  CURL = rs;
-  return `<div class="desc"><b>${x.s}</b> 섹터 안 종목들의 밴드 방향 비중 추이(최근 ${W}주, 매주 그 주 기준으로 다시 센 값)</div><div class="cw"><canvas id="sc"></canvas></div>
+  HS[h].list = rs;
+  return `<div class="desc"><b>${x.s}</b> 섹터 안 종목들의 밴드 방향 비중 추이(최근 ${W}주, 매주 그 주 기준으로 다시 센 값)</div><div class="cw"><canvas id="sc_${h}"></canvas></div>
     <div class="lg"><b style="color:#ff8787">━ 빨강 = 상승 밴드 종목 비중(%)</b> · <b style="color:#74a7ff">━ 파랑 = 하락 밴드 종목 비중(%)</b> ·
       <b style="color:#ffd43b">━ 노랑 = 순(빨강 − 파랑)</b>: 0 위면 상승 종목이 더 많고 아래면 하락 종목이 더 많음. 노랑이 4주 동안 +20 넘게 오르면 '반등', −20 넘게 내리면 '꺾임' ·
       <b style="color:#adb5bd">┅ 회색 점선 = 시장 전체 순</b>(필터 안 전 종목): 노랑이 회색 위면 시장보다 강한 섹터 ·
@@ -274,14 +293,13 @@ function detail(x) {
     <div class="desc">종목(방향 점수 높은 순) · <b>종목을 누르면 그 종목의 주봉 볼린저 밴드</b>가 열립니다</div>
     <div class="slist">${rs.map((r,j) => item(r).replace('<div>', `<div class="it" data-j="${j}">`)).join('')}</div>`;
 }
-function drawChart(x, M) {
-  if (chart) chart.destroy();
+function drawChart(x, id) {
   const ds = (label, data, color, dash, w) => ({label, data, borderColor:color, backgroundColor:color, borderDash:dash||[], borderWidth:w||1.6, pointRadius:0, spanGaps:true, tension:.2});
-  chart = new Chart($('sc'), {type:'line', data:{labels:D.weeks.map(d => d.slice(2)), datasets:[
+  return new Chart($(id), {type:'line', data:{labels:D.weeks.map(d => d.slice(2)), datasets:[
       ds('상승 밴드 비중%', x.a.up, '#ff8787'), ds('하락 밴드 비중%', x.a.dn, '#74a7ff'), ds('순(상승−하락)', x.a.net, '#ffd43b', [], 2.2), ds('시장 순', M.net, '#868e96', [4,3], 1.2)]},
     options:{responsive:true, maintainAspectRatio:false, animation:false, interaction:{mode:'index', intersect:false},
       plugins:{legend:{labels:{color:'#c9ccd1', boxWidth:12, font:{size:11}}}, tooltip:{callbacks:{label: c => `${c.dataset.label}: ${c.parsed.y==null?'-':c.parsed.y.toFixed(0)}`}}},
-      scales:{x:{ticks:{color:'#9aa0a6', maxTicksLimit:10, maxRotation:0, font:{size:10}}, grid:{color:'#23262e'}},
+      scales:{x:{ticks:{color:'#9aa0a6', maxTicksLimit:8, maxRotation:0, font:{size:10}}, grid:{color:'#23262e'}},
               y:{min:-100, max:100, ticks:{color:'#9aa0a6', font:{size:10}}, grid:{color:'#23262e'}}}}});
 }
 // ---- 종목 주봉 볼린저 차트(종목 볼린저 페이지와 같은 json) ----
