@@ -512,8 +512,11 @@ def main():
     yoy_tbl = "".join(tr([r["name"], f"{int(r['n_stocks'])}", f"<b>{r['accel']:+.1f}%p</b>", r.get("valuation_grade") if isinstance(r.get("valuation_grade"), str) else "-"])
                       for _, r in yoy.head(5).iterrows()) if len(yoy) else ""
     # 3쪽: 퀀트 종합 순위(build_quant_rank.py가 남긴 data/quant_rank_brief.json - 2026-11-19 사용자 "브리핑에 추가, 3페이지 되어도 됨")
+    # 2026-12-15 사용자 "브리핑 관련해서 이제 퀀트 종목수 안해도 된다 / 퀀트종목은 빼고 2장" -> 3쪽 끔(BRIEF_QUANT=1이면 다시 켜짐)
     qr_page, n_tot = "", 2
     try:
+        if os.environ.get("BRIEF_QUANT") != "1":
+            raise FileNotFoundError
         QB = json.load(open(DATA / "quant_rank_brief.json", encoding="utf-8"))
         n_tot = 3
         RG = QB["reg"]
