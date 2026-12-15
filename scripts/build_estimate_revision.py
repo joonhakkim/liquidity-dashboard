@@ -257,6 +257,7 @@ TEMPLATE = """<!doctype html>
   a.back {{ color:#4dabf7; font-size:13px; text-decoration:none; }}
   h1 {{ font-size:20px; margin:8px 0 4px 0; }}
   .updated {{ color:#9aa0a6; font-size:13px; margin-bottom:20px; }}
+  td.rank {{ color:#9aa0a6; text-align:right; font-variant-numeric:tabular-nums; }}
   .filters {{ display:flex; flex-wrap:wrap; gap:14px; align-items:center; margin-bottom:16px;
     background:#1a1d24; border:1px solid #23262e; border-radius:10px; padding:14px 16px; }}
   .filters label {{ font-size:13px; color:#9aa0a6; display:flex; align-items:center; gap:6px; }}
@@ -321,14 +322,13 @@ TEMPLATE = """<!doctype html>
   <div class="table-wrap">
   <table>
     <thead><tr>
-      <th>종목명</th><th>코드</th><th>섹터</th><th>시가총액</th>
-      <th>{fy1_year}년 추정치</th><th data-sort="fy1">{fy1_year}년 상향률</th>
-      <th>{fy2_year}년 추정치</th><th data-sort="fy2">{fy2_year}년 상향률</th>
-      <th>{fy3_year}년 추정치</th><th data-sort="fy3">{fy3_year}년 상향률</th>
+      <th title="지금 고른 정렬·섹터·시가총액 기준 순위(검색해도 이 순위 그대로)">순위</th><th>종목명</th><th>섹터</th>
       <th>{fy1_year}년&rarr;{fy2_year}년 성장률</th>
       <th>{fy2_year}년&rarr;{fy3_year}년 성장률</th>
       <th title="{fy1_year}년 대비 {fy3_year}년 2년 누적, 괄호는 연평균">{fy1_year}년&rarr;{fy3_year}년 (2년 합산)</th>
-      <th>기준일</th>
+      <th>{fy1_year}년 영업이익</th><th>{fy2_year}년 영업이익</th><th>{fy3_year}년 영업이익</th>
+      <th data-sort="fy1">{fy1_year}년 상향률</th><th data-sort="fy2">{fy2_year}년 상향률</th><th data-sort="fy3">{fy3_year}년 상향률</th>
+      <th>시가총액</th><th>코드</th><th>기준일</th>
     </tr></thead>
     <tbody id="tbody"></tbody>
   </table>
@@ -378,8 +378,9 @@ function applyFilters() {{
   const sort = document.getElementById('fSort').value;
   const mktcapMin = parseFloat(document.getElementById('fMktcapMin').value);
 
+  // 순위는 섹터·시가총액 필터와 정렬 기준으로 매기고, 검색은 그 뒤에 걸러서
+  // 종목을 검색해도 "현재 기준 몇 등"이 그대로 보이게 한다(2026-12-15 사용자 요청).
   let rows = ROWS.filter(r => {{
-    if (search && !r.name.toLowerCase().includes(search) && !r.code.toLowerCase().includes(search)) return false;
     if (sector && r.sector !== sector) return false;
     if (!isNaN(mktcapMin) && (r.mktcap === null || r.mktcap / 1e8 < mktcapMin)) return false;
     return true;
@@ -396,6 +397,9 @@ function applyFilters() {{
     if (bv === null) return -1;
     return (av - bv) * (dir === 'desc' ? -1 : 1);
   }});
+  let rank = 0;
+  rows.forEach(r => {{ r._rank = (r[sortKey] === null || r[sortKey] === undefined) ? null : ++rank; }});
+  if (search) rows = rows.filter(r => r.name.toLowerCase().includes(search) || r.code.toLowerCase().includes(search));
 
   currentRows = rows;
   currentFy1Key = fy1key;
@@ -405,19 +409,20 @@ function applyFilters() {{
   const tbody = document.getElementById('tbody');
   tbody.innerHTML = rows.map(r => `
     <tr>
+      <td class="rank">${{r._rank ?? '-'}}</td>
       <td>${{r.name}}</td>
-      <td>${{r.code}}</td>
       <td>${{r.sector ?? '-'}}</td>
-      <td>${{fmtMktcap(r.mktcap)}}</td>
-      <td>${{fmtOp(r.fy1, r.fy1_source)}}</td>
-      <td>${{fmtPct(r[fy1key])}}</td>
-      <td>${{fmtOp(r.fy2, r.fy2_source)}}</td>
-      <td>${{fmtPct(r[fy2key])}}</td>
-      <td>${{fmtOp(r.fy3, r.fy3_source)}}</td>
-      <td>${{fmtPct(r[fy3key])}}</td>
       <td>${{r.fy2_vs_fy1_growth_label ? `<span class="ttm-tag">${{r.fy2_vs_fy1_growth_label}}</span>` : fmtPct(r.fy2_vs_fy1_growth)}}${{r.growth_mixed_ttm && (r.fy2_vs_fy1_growth !== null || r.fy2_vs_fy1_growth_label) ? ' <span class="ttm-tag">TTM포함</span>' : ''}}</td>
       <td>${{r.fy3_vs_fy2_growth_label ? `<span class="ttm-tag">${{r.fy3_vs_fy2_growth_label}}</span>` : fmtPct(r.fy3_vs_fy2_growth)}}${{r.growth3_mixed_ttm && (r.fy3_vs_fy2_growth !== null || r.fy3_vs_fy2_growth_label) ? ' <span class="ttm-tag">TTM포함</span>' : ''}}</td>
       <td>${{r.fy3_vs_fy1_growth_label ? `<span class="ttm-tag">${{r.fy3_vs_fy1_growth_label}}</span>` : fmtPct(r.fy3_vs_fy1_growth) + (r.fy3_vs_fy1_growth !== null ? ` <span style="color:#6b7280">(연 ${{cagr(r.fy3_vs_fy1_growth).toFixed(1)}}%)</span>` : '')}}${{r.growth13_mixed_ttm && (r.fy3_vs_fy1_growth !== null || r.fy3_vs_fy1_growth_label) ? ' <span class="ttm-tag">TTM포함</span>' : ''}}</td>
+      <td>${{fmtOp(r.fy1, r.fy1_source)}}</td>
+      <td>${{fmtOp(r.fy2, r.fy2_source)}}</td>
+      <td>${{fmtOp(r.fy3, r.fy3_source)}}</td>
+      <td>${{fmtPct(r[fy1key])}}</td>
+      <td>${{fmtPct(r[fy2key])}}</td>
+      <td>${{fmtPct(r[fy3key])}}</td>
+      <td>${{fmtMktcap(r.mktcap)}}</td>
+      <td>${{r.code}}</td>
       <td>${{r.latest_date}}</td>
     </tr>
   `).join('');
@@ -430,25 +435,25 @@ function downloadExcel() {{
   const slice = currentRows.slice(0, n);
   const fy1Label = "{fy1_year}년 추정치", fy2Label = "{fy2_year}년 추정치", fy3Label = "{fy3_year}년 추정치";
   const data = slice.map((r, i) => ({{
-    "순위": i + 1,
+    "순위": r._rank,
     "종목명": r.name,
-    "코드": r.code,
     "섹터": r.sector ?? "",
-    "시가총액(억원)": r.mktcap !== null ? Math.round(r.mktcap / 1e8) : null,
-    // r.fy1/r.fy2 원본 단위는 천원(Local thou) - 억원 환산은 x1000(원 변환) / 1e8 = /1e5
-    [fy1Label + "(억원)"]: r.fy1 !== null ? Math.round(r.fy1 / 1e5) : null,
-    [fy1Label + " 소스"]: r.fy1_source,
-    ["선택기간 " + fy1Label.replace("추정치","") + "상향률(%)"]: r[currentFy1Key],
-    [fy2Label + "(억원)"]: r.fy2 !== null ? Math.round(r.fy2 / 1e5) : null,
-    [fy2Label + " 소스"]: r.fy2_source,
-    ["선택기간 " + fy2Label.replace("추정치","") + "상향률(%)"]: r[currentFy2Key],
-    [fy3Label + "(억원)"]: r.fy3 !== null ? Math.round(r.fy3 / 1e5) : null,
-    [fy3Label + " 소스"]: r.fy3_source,
-    ["선택기간 " + fy3Label.replace("추정치","") + "상향률(%)"]: r[currentFy3Key],
     "{fy1_year}년→{fy2_year}년 성장률(%)": r.fy2_vs_fy1_growth_label ?? r.fy2_vs_fy1_growth,
     "{fy2_year}년→{fy3_year}년 성장률(%)": r.fy3_vs_fy2_growth_label ?? r.fy3_vs_fy2_growth,
     "{fy1_year}년→{fy3_year}년 2년 합산 성장률(%)": r.fy3_vs_fy1_growth_label ?? r.fy3_vs_fy1_growth,
     "{fy1_year}년→{fy3_year}년 연평균 성장률(%)": r.fy3_vs_fy1_growth !== null ? Math.round(cagr(r.fy3_vs_fy1_growth) * 10) / 10 : null,
+    // r.fy1/r.fy2 원본 단위는 천원(Local thou) - 억원 환산은 x1000(원 변환) / 1e8 = /1e5
+    [fy1Label + "(억원)"]: r.fy1 !== null ? Math.round(r.fy1 / 1e5) : null,
+    [fy1Label + " 소스"]: r.fy1_source,
+    [fy2Label + "(억원)"]: r.fy2 !== null ? Math.round(r.fy2 / 1e5) : null,
+    [fy2Label + " 소스"]: r.fy2_source,
+    [fy3Label + "(억원)"]: r.fy3 !== null ? Math.round(r.fy3 / 1e5) : null,
+    [fy3Label + " 소스"]: r.fy3_source,
+    ["선택기간 " + fy1Label.replace("추정치","") + "상향률(%)"]: r[currentFy1Key],
+    ["선택기간 " + fy2Label.replace("추정치","") + "상향률(%)"]: r[currentFy2Key],
+    ["선택기간 " + fy3Label.replace("추정치","") + "상향률(%)"]: r[currentFy3Key],
+    "시가총액(억원)": r.mktcap !== null ? Math.round(r.mktcap / 1e8) : null,
+    "코드": r.code,
     "기준일": r.latest_date,
   }}));
   const ws = XLSX.utils.json_to_sheet(data);
