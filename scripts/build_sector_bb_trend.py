@@ -1,0 +1,269 @@
+"""
+섹터별 볼린저 밴드 추세 페이지(docs/sector_bb_trend.html) - 2026-12-15 사용자 요청
+("섹터내에서 볼밴 상승추세가 많은지 혹은 중간인지 하락인지 혹은 반등하고있는지 ... 4~5가지로", "빌드 페이지를 하나 만들자").
+
+- 종목 밴드 방향은 종목 볼린저 페이지(build_bollinger_stocks.py)와 같다: 주봉 20주, 점수 = (중심선 - 4주 전 중심선) / 최근 20주 평균 σ,
+  +0.25 이상 상승 · -0.25 이하 하락 · 그 사이 완만. 주 종가 1,000원 미만인 주는 뺀다(검증과 같은 조건).
+- 섹터 분류(위에서부터 먼저 걸리는 것): 상승 추세(상승 밴드 종목 50% 이상) / 하락 추세(하락 50% 이상이고 4주 동안 순(상승-하락)이
+  20%p 이상 좋아지지 않음) / 반등(순이 4주 동안 +20%p 이상) / 꺾임(-20%p 이하) / 혼조. 종목 8개 미만 섹터는 분류하지 않는다.
+- 2011~2026 검증(전종목, 섹터 동일가중, 이후 13주 시장 대비): 상승 추세 +0.4/+1.3%p(2011~17/2018~26), 하락 추세 -0.2/-0.4%p로
+  두 기간 방향이 같았고, 반등·꺾임은 4주 뒤 대부분 다른 분류로 바뀌고 방향도 기간마다 달라 '지금 움직임' 표시로만 쓴다.
+- 브라우저가 종목별 주간 방향 문자열로 섹터 집계를 다시 계산하므로 시장·시총 필터를 바꿔 볼 수 있다.
+- 파이프라인: run_pipeline.py에서 build_bollinger_stocks.py 다음(재시도 포함), 저녁 밴드 갱신 체인에서도 같은 자리.
+"""
+import json
+import os
+import sys
+from datetime import datetime
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, os.path.dirname(__file__))
+from build_bollinger_stocks import N, TREND_TH, load_caps, load_panel  # noqa: E402
+from build_relative_strength import assign_sectors  # noqa: E402
+
+BASE_DIR = os.path.join(os.path.dirname(__file__), "..")
+OUT_PATH = os.path.join(BASE_DIR, "docs", "sector_bb_trend.html")
+W_KEEP = 60          # 페이지에 넣는 주 수
+MIN_PX = 1000
+
+
+def main():
+    P = load_panel(None)
+    wide, meta, dates = P["wide"], P["meta"], P["dates"]
+    wkey = pd.to_datetime(pd.Series(wide.index), format="%Y%m%d").dt.to_period("W").values
+    wk = wide.groupby(wkey).last()
+    wlab = pd.Series(dates).groupby(wkey).last().tolist()
+    mid = wk.rolling(N, min_periods=N).mean()
+    sd = wk.rolling(N, min_periods=N).std(ddof=0)
+    sda = sd.rolling(N, min_periods=10).mean()
+    tsc = (mid - mid.shift(4)) / sda
+    up, lo = mid + 2 * sd, mid - 2 * sd
+    pb = ((wk - lo) / (up - lo) * 100).iloc[-1]
+    ok = (wk >= MIN_PX) & tsc.notna()
+    lab = np.where(~ok, "-", np.where(tsc >= TREND_TH, "u", np.where(tsc <= -TREND_TH, "d", "f")))
+    lab = pd.DataFrame(lab, index=wk.index, columns=wk.columns)
+    valid = (lab != "-").sum(axis=1) > 0.5 * lab.shape[1]
+    first = int(np.argmax(valid.values))
+    start = max(first, len(lab) - W_KEEP)
+    lab = lab.iloc[start:]
+    weeks = wlab[start:]
+
+    sectors, _ = assign_sectors(meta)
+    caps = load_caps(list(wk.columns))
+    rows = []
+    for c in wk.columns:
+        s = "".join(lab[c].values)
+        if s.strip("-") == "":
+            continue
+        sec = sectors.get(c, ("미분류", ""))[0]
+        last = lab[c].values[-1]
+        tw = 0
+        if last != "-":
+            for ch in lab[c].values[::-1]:
+                if ch != last:
+                    break
+                tw += 1
+        t = tsc[c].iloc[-1]
+        rows.append({"c": c, "n": meta.at[c, "name"], "s": sec, "m": "P" if meta.at[c, "market"] == "KOSPI" else "Q",
+                     "cap": caps.get(c), "L": s,
+                     "tr": None if not np.isfinite(t) else round(float(t), 2),
+                     "pb": None if not np.isfinite(pb[c]) else round(float(pb[c]), 1), "tw": tw})
+    data = {"asof": dates[-1], "weeks": weeks, "rows": rows}
+    html = TEMPLATE.replace("__DATA__", json.dumps(data, ensure_ascii=False, separators=(",", ":"))) \
+        .replace("__ASOF__", dates[-1]).replace("__UPDATED__", datetime.now().strftime("%Y-%m-%d %H:%M"))
+    with open(OUT_PATH, "w", encoding="utf-8") as f:
+        f.write(html)
+    nsec = len({r["s"] for r in rows})
+    print(f"종목 {len(rows)}개, 섹터 {nsec}개, 주 {len(weeks)}개({weeks[0]}~{weeks[-1]}) | 저장 완료: {OUT_PATH} ({len(html) // 1024}KB)")
+
+
+TEMPLATE = r"""<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>섹터별 볼린저 밴드 추세</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  body { font-family: -apple-system, "Malgun Gothic", sans-serif; background:#0f1115; color:#e6e6e6; margin:0; padding:24px; }
+  a.back { color:#4dabf7; font-size:13px; text-decoration:none; }
+  h1 { font-size:20px; margin:8px 0 4px 0; }
+  .updated { color:#9aa0a6; font-size:13px; margin-bottom:14px; }
+  .ctl { display:flex; gap:10px; flex-wrap:wrap; align-items:center; font-size:12px; color:#c9ccd1; margin-bottom:12px; }
+  .ctl select, .ctl input { background:#0f1115; color:#e6e6e6; border:1px solid #2a2e37; border-radius:6px; padding:5px 7px; font-family:inherit; font-size:12px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px; margin-bottom:14px; }
+  .card { background:#1a1d24; border:1px solid #23262e; border-radius:12px; padding:12px 14px; font-size:12px; color:#9aa0a6; cursor:pointer; }
+  .card:hover, .card.active { border-color:#4dabf7; }
+  .card .val { font-size:20px; font-weight:700; color:#e6e6e6; margin:4px 0; }
+  .card .nm { font-size:11px; color:#c9ccd1; line-height:1.5; max-height:50px; overflow:hidden; }
+  .box { background:#12151b; border:1px solid #23262e; border-radius:12px; padding:14px 16px; margin-bottom:16px; }
+  .desc { font-size:12px; color:#9aa0a6; margin-bottom:8px; line-height:1.6; }
+  .tblwrap { overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; font-size:12px; }
+  th, td { padding:5px 7px; border-bottom:1px solid #23262e; text-align:right; white-space:nowrap; }
+  th:nth-child(-n+2), td:nth-child(-n+2) { text-align:left; }
+  th { color:#9aa0a6; font-weight:normal; cursor:pointer; position:sticky; top:0; background:#12151b; z-index:1; } th.sorted { color:#4dabf7; }
+  tr.sr { cursor:pointer; } tr.sr:hover { background:#1a1f28; } tr.sr.open { background:#1a1f28; }
+  tr.dim td { color:#5c6270; }
+  .pos { color:#ff8787; } .neg { color:#74a7ff; } .sub { color:#7c828b; }
+  .tag { display:inline-block; padding:1px 8px; border-radius:999px; font-size:11px; }
+  .k_up { background:#c92a2a; color:#fff; } .k_rb { background:#5c2b2b; color:#ffc9c9; } .k_mx { background:#2a2e37; color:#c9ced6; }
+  .k_fd { background:#1f3256; color:#c5d8ff; } .k_dn { background:#1c5bd6; color:#fff; } .k_na { background:#1a1d24; color:#6b7280; }
+  .tu { background:#5c2b2b; color:#ffc9c9; } .tf { background:#2a2e37; color:#c9ced6; } .tdn { background:#1f3256; color:#c5d8ff; } .fl { background:#e8590c; color:#fff; }
+  .bar3 { display:inline-flex; width:120px; height:9px; border-radius:3px; overflow:hidden; vertical-align:middle; background:#23262e; }
+  .bar3 i { display:block; height:100%; }
+  .detail td { background:#0f1115; text-align:left; white-space:normal; padding:12px; }
+  .cw { position:relative; height:240px; margin-bottom:10px; }
+  .slist { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:4px 14px; font-size:12px; }
+  .slist div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .note { font-size:12px; color:#9aa0a6; line-height:1.7; background:#12151b; border:1px solid #23262e; border-radius:12px; padding:14px 16px; }
+  .note table { width:auto; margin:6px 0; } .note td, .note th { padding:3px 10px; }
+  @media (max-width: 640px) { body { padding:14px; } .bar3 { width:70px; } }
+</style>
+</head>
+<body>
+<a class="back" href="index.html">&larr; 홈</a>
+<h1>섹터별 볼린저 밴드 추세</h1>
+<div class="updated">기준일 __ASOF__ · 갱신 __UPDATED__ · 종목 볼린저 페이지와 같은 <b>주봉 20주</b> 밴드 방향을 섹터별로 모아 5가지로 분류</div>
+
+<div class="box">
+  <div class="ctl">
+    <select id="mkt"><option value="">전체 시장</option><option value="P">코스피</option><option value="Q">코스닥</option></select>
+    <select id="cap"><option value="0" selected>시총 전체</option><option value="1000">1,000억 이상</option><option value="2000">2,000억 이상</option><option value="5000">5,000억 이상</option></select>
+    <span class="sub">섹터 종목 8개 미만은 분류하지 않음 · 검증은 '시총 전체' 기준</span>
+  </div>
+  <div class="cards" id="cards"></div>
+  <div class="desc" id="mktline"></div>
+  <div class="tblwrap"><table id="tbl"></table></div>
+</div>
+
+<div class="note">
+  <b>분류</b>(위에서부터 먼저 걸리는 것) · 종목 밴드 방향은 종목 볼린저 페이지와 같습니다: (20주 중심선 − 4주 전 중심선) ÷ 최근 20주 평균 σ가 +0.25 이상 상승, −0.25 이하 하락, 그 사이 완만.<br>
+  <span class="tag k_up">상승 추세</span> 섹터 종목의 50% 이상이 상승 밴드 ·
+  <span class="tag k_dn">하락 추세</span> 50% 이상이 하락 밴드이고 4주 동안 나아지지 않음 ·
+  <span class="tag k_rb">반등</span> 순(상승 비중 − 하락 비중)이 4주 동안 +20%p 이상 ·
+  <span class="tag k_fd">꺾임</span> 순이 4주 동안 −20%p 이하 ·
+  <span class="tag k_mx">혼조</span> 그 밖<br>
+  <b>시장 대비</b> = 섹터 순 − 필터 안 전체 종목 순. 절대 기준 분류라 시장 전체가 좋아지면 반등 섹터가 많아지므로, 섹터끼리 비교할 땐 시장 대비 열을 같이 보세요.<br>
+  <b>검증</b>(2011~2026 전종목 주봉, 종목 8개 이상 섹터, 섹터 동일가중, 이후 13주 시장 대비 초과수익 %p):
+  <table><tr><th>분류</th><th>비중</th><th>2011~17</th><th>2018~26</th><th>4주 뒤 같은 분류</th></tr>
+  <tr><td>상승 추세</td><td>19%</td><td>+0.4</td><td>+1.3</td><td>66%</td></tr>
+  <tr><td>하락 추세</td><td>27%</td><td>−0.2</td><td>−0.4</td><td>61%</td></tr>
+  <tr><td>반등</td><td>16%</td><td>+0.4</td><td>+0.1</td><td>21% (38%는 혼조로)</td></tr>
+  <tr><td>꺾임</td><td>12%</td><td>−0.3</td><td>+0.2</td><td>16% (28%는 하락 추세로)</td></tr>
+  <tr><td>혼조</td><td>26%</td><td>+0.2</td><td>+0.4</td><td>44%</td></tr></table>
+  상승 추세·하락 추세만 두 기간 방향이 같았고(차이 폭은 작음), 반등·꺾임은 오래 가지 않고 방향도 기간마다 달라서 "지금 이렇게 움직이는 중" 표시로 보시면 됩니다.
+  섹터 분류는 지금 기준을 과거에 그대로 적용했습니다. 섹터를 누르면 상승·하락 비중 추이와 종목 목록이 열립니다.
+  <span class="tag fl">반등 주의</span> = 하락 밴드인데 종가가 중심선 위(종목 검증에서 이후 13주 시장 대비 −0.7~−3%p).
+</div>
+
+<script>
+const D = __DATA__;
+const $ = id => document.getElementById(id);
+const W = D.weeks.length;
+const K = {up:['상승 추세','k_up'], rb:['반등','k_rb'], mx:['혼조','k_mx'], fd:['꺾임','k_fd'], dn:['하락 추세','k_dn'], na:['종목 부족','k_na']};
+const KORD = ['up','rb','mx','fd','dn'];
+const TD = {u:['상승','tu'], f:['완만','tf'], d:['하락','tdn']};
+const MIN_N = 8;
+let kf = '', sortK = 'net', sortDir = -1, openS = null, chart = null;
+const f0 = v => v==null ? '-' : v.toFixed(0);
+const pc = (v, d=0) => v==null||isNaN(v) ? '<span class="sub">-</span>' : `<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${v.toFixed(d)}</span>`;
+
+function agg(rs) {
+  const U = new Array(W).fill(0), F = new Array(W).fill(0), Dn = new Array(W).fill(0);
+  rs.forEach(r => { for (let i = 0; i < W; i++) { const ch = r.L[i]; if (ch==='u') U[i]++; else if (ch==='f') F[i]++; else if (ch==='d') Dn[i]++; } });
+  const n = U.map((u,i) => u + F[i] + Dn[i]);
+  const up = U.map((u,i) => n[i] ? u/n[i]*100 : null), dn = Dn.map((d,i) => n[i] ? d/n[i]*100 : null), fl = F.map((f,i) => n[i] ? f/n[i]*100 : null);
+  const net = up.map((u,i) => u==null ? null : u - dn[i]);
+  const kind = net.map((x,i) => {
+    if (x==null || n[i] < MIN_N || i < 4 || net[i-4]==null) return 'na';
+    const dd = x - net[i-4];
+    if (up[i] >= 50) return 'up';
+    if (dn[i] >= 50 && dd < 20) return 'dn';
+    if (dd >= 20) return 'rb';
+    if (dd <= -20) return 'fd';
+    return 'mx';
+  });
+  return {n, up, dn, fl, net, kind};
+}
+function spark(a, b) {
+  const v = a.slice(-26), w = 120, h = 26, lo = -100, hi = 100;
+  const y = x => (h - (x - lo) / (hi - lo) * h).toFixed(1);
+  const path = arr => arr.map((x,i) => x==null ? '' : `${i && arr[i-1]!=null ? 'L' : 'M'}${(i/(arr.length-1)*w).toFixed(1)},${y(x)}`).join('');
+  return `<svg width="${w}" height="${h}" style="vertical-align:middle"><line x1="0" x2="${w}" y1="${y(0)}" y2="${y(0)}" stroke="#2a2e37"/>`
+    + `<path d="${path(b.slice(-26))}" fill="none" stroke="#7c828b" stroke-width="1" stroke-dasharray="2,2"/>`
+    + `<path d="${path(v)}" fill="none" stroke="${v[v.length-1]>=0?'#ff8787':'#74a7ff'}" stroke-width="1.6"/></svg>`;
+}
+function runLen(kind) { const last = kind[W-1]; let k = 0; for (let i = W-1; i >= 0 && kind[i]===last; i--) k++; return k; }
+
+function render() {
+  const mkt = $('mkt').value, minCap = +$('cap').value;
+  const R = D.rows.filter(r => (!mkt || r.m===mkt) && (minCap<=0 || (r.cap!=null && r.cap>=minCap)));
+  const M = agg(R);
+  const by = {}; R.forEach(r => (by[r.s] = by[r.s] || []).push(r));
+  const S = Object.entries(by).filter(([s]) => s !== '미분류').map(([s, rs]) => {
+    const a = agg(rs), i = W-1;
+    return {s, rs, a, kind: a.kind[i], prev: a.kind[i-1], run: runLen(a.kind), n: a.n[i], up: a.up[i], fl: a.fl[i], dn: a.dn[i], net: a.net[i],
+            d4: a.net[i]!=null && a.net[i-4]!=null ? a.net[i] - a.net[i-4] : null, rel: a.net[i]!=null && M.net[i]!=null ? a.net[i] - M.net[i] : null,
+            fail: rs.filter(r => r.L[W-1]==='d' && r.pb!=null && r.pb>=50).length};
+  }).filter(x => x.n > 0);
+  const i = W-1, md4 = M.net[i] - M.net[i-4];
+  $('mktline').innerHTML = `<b>필터 안 전체 ${M.n[i].toLocaleString()}종목</b> · 상승 ${M.up[i].toFixed(0)}% · 완만 ${M.fl[i].toFixed(0)}% · 하락 ${M.dn[i].toFixed(0)}% · 순 ${pc(M.net[i])}%p (4주 변화 ${pc(md4)}%p) · 시장 전체 분류 <span class="tag ${K[M.kind[i]][1]}">${K[M.kind[i]][0]}</span> · 기준일 ${D.asof}`;
+  const cnt = k => S.filter(x => x.kind===k);
+  $('cards').innerHTML = KORD.map(k => { const xs = cnt(k).sort((a,b) => b.net - a.net);
+    return `<div class="card ${kf===k?'active':''}" data-k="${k}"><span class="tag ${K[k][1]}">${K[k][0]}</span><div class="val">${xs.length}</div><div class="nm">${xs.slice(0,8).map(x=>x.s).join(', ') || '<span class="sub">없음</span>'}</div></div>`; }).join('')
+    + `<div class="card ${kf===''?'active':''}" data-k="">전체 섹터<div class="val">${S.filter(x=>x.kind!=='na').length}</div><div class="nm">분류 안 됨(8종목 미만) ${cnt('na').length}</div></div>`;
+  document.querySelectorAll('#cards .card').forEach(el => el.onclick = () => { kf = el.dataset.k; openS = null; render(); });
+
+  let L = S.filter(x => !kf || x.kind===kf);
+  const ko = {up:0, rb:1, mx:2, fd:3, dn:4, na:5};
+  L.sort((a,b) => { if ((a.kind==='na') !== (b.kind==='na')) return a.kind==='na' ? 1 : -1;
+    let x = a[sortK], y = b[sortK];
+    if (sortK==='kind' || sortK==='prev') { x = ko[x]; y = ko[y]; }
+    if (sortK==='s') return a.s.localeCompare(b.s,'ko') * sortDir;
+    if (x==null && y==null) return 0; if (x==null) return 1; if (y==null) return -1; return (x - y) * sortDir; });
+  const COLS = [['s','섹터'],['kind','분류'],['run','분류 지속(주)'],['prev','지난주'],['n','종목수'],['bar','상승·완만·하락'],['up','상승%'],['fl','완만%'],['dn','하락%'],
+                ['net','순(상승−하락)'],['d4','4주 변화'],['rel','시장 대비 순'],['fail','반등 주의'],['sp','순 추이(26주, 점선=시장)']];
+  let h = '<tr>' + COLS.map(([k,l]) => `<th data-k="${k}" class="${k===sortK?'sorted':''}">${l}${k===sortK?(sortDir<0?' ▼':' ▲'):''}</th>`).join('') + '</tr>';
+  L.forEach(x => {
+    const t = K[x.kind], p = K[x.prev] || K.na;
+    h += `<tr class="sr ${x.kind==='na'?'dim':''} ${openS===x.s?'open':''}" data-s="${x.s}"><td><b>${x.s}</b></td><td><span class="tag ${t[1]}">${t[0]}</span></td>
+      <td>${x.kind==='na'?'-':x.run}</td><td>${x.prev===x.kind?'<span class="sub">같음</span>':`<span class="tag ${p[1]}">${p[0]}</span>`}</td><td>${x.n}</td>
+      <td><span class="bar3"><i style="width:${x.up}%;background:#e03131"></i><i style="width:${x.fl}%;background:#495057"></i><i style="width:${x.dn}%;background:#1c7ed6"></i></span></td>
+      <td>${f0(x.up)}</td><td>${f0(x.fl)}</td><td>${f0(x.dn)}</td><td>${pc(x.net)}</td><td>${pc(x.d4)}</td><td>${pc(x.rel)}</td>
+      <td>${x.fail||'<span class="sub">-</span>'}</td><td>${spark(x.a.net, M.net)}</td></tr>`;
+    if (openS === x.s) h += `<tr class="detail"><td colspan="${COLS.length}">${detail(x)}</td></tr>`;
+  });
+  $('tbl').innerHTML = h;
+  document.querySelectorAll('#tbl th').forEach(th => th.onclick = () => { const k = th.dataset.k; if (k==='bar'||k==='sp') return;
+    if (k===sortK) sortDir = -sortDir; else { sortK = k; sortDir = (k==='s'||k==='kind'||k==='prev') ? 1 : -1; } render(); });
+  document.querySelectorAll('#tbl tr.sr').forEach(tr => tr.onclick = () => { openS = openS===tr.dataset.s ? null : tr.dataset.s; render(); });
+  if (openS) { const x = S.find(y => y.s===openS); if (x) drawChart(x, M); }
+}
+function detail(x) {
+  const rs = x.rs.filter(r => r.L[W-1] !== '-').sort((a,b) => (b.tr??-9) - (a.tr??-9));
+  const item = r => { const t = TD[r.L[W-1]]; const f = r.L[W-1]==='d' && r.pb!=null && r.pb>=50;
+    return `<div><span class="tag ${t[1]}">${t[0]}</span> ${r.n} <span class="sub">${r.tr==null?'':(r.tr>0?'+':'')+r.tr.toFixed(2)} · ${r.tw}주째 · %B ${r.pb==null?'-':r.pb.toFixed(0)}${r.cap!=null?' · '+r.cap.toLocaleString()+'억':''}</span>${f?' <span class="tag fl">반등 주의</span>':''}</div>`; };
+  return `<div class="desc"><b>${x.s}</b> 상승·하락 밴드 종목 비중 추이(최근 ${W}주) · 종목은 방향 점수 높은 순</div><div class="cw"><canvas id="sc"></canvas></div><div class="slist">${rs.map(item).join('')}</div>`;
+}
+function drawChart(x, M) {
+  if (chart) chart.destroy();
+  const ds = (label, data, color, dash, w) => ({label, data, borderColor:color, backgroundColor:color, borderDash:dash||[], borderWidth:w||1.6, pointRadius:0, spanGaps:true, tension:.2});
+  chart = new Chart($('sc'), {type:'line', data:{labels:D.weeks.map(d => d.slice(2)), datasets:[
+      ds('상승 밴드 비중%', x.a.up, '#ff8787'), ds('하락 밴드 비중%', x.a.dn, '#74a7ff'), ds('순(상승−하락)', x.a.net, '#ffd43b', [], 2.2), ds('시장 순', M.net, '#868e96', [4,3], 1.2)]},
+    options:{responsive:true, maintainAspectRatio:false, animation:false, interaction:{mode:'index', intersect:false},
+      plugins:{legend:{labels:{color:'#c9ccd1', boxWidth:12, font:{size:11}}}, tooltip:{callbacks:{label: c => `${c.dataset.label}: ${c.parsed.y==null?'-':c.parsed.y.toFixed(0)}`}}},
+      scales:{x:{ticks:{color:'#9aa0a6', maxTicksLimit:10, maxRotation:0, font:{size:10}}, grid:{color:'#23262e'}},
+              y:{min:-100, max:100, ticks:{color:'#9aa0a6', font:{size:10}}, grid:{color:'#23262e'}}}}});
+}
+['mkt','cap'].forEach(id => $(id).addEventListener('input', render));
+render();
+</script>
+</body>
+</html>
+"""
+
+if __name__ == "__main__":
+    main()
