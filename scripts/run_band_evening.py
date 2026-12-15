@@ -42,7 +42,6 @@ STEPS = [
     "build_beat_days.py",
     "build_bollinger_stocks.py",
     "build_sector_bb_trend.py",
-    "build_trendlines.py",
     "build_quant_rank.py",
     "build_home.py",
 ]
