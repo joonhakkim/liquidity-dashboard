@@ -236,6 +236,11 @@ def main(live=None):
     tsc = (mid - mid.shift(4)) / sda
     tdir = pd.DataFrame(np.where(tsc >= TREND_TH, 1, np.where(tsc <= -TREND_TH, -1, 0)), index=tsc.index, columns=tsc.columns)
     tdir = tdir.where(tsc.notna())
+    # 반등(2026-12-15 사용자 "반등정도는 추가"): 지금 완만인데 지난 4주 안에 하락(점수 -0.25 이하)이었고 종가가 중심선 위.
+    # 검증(2011~2026): 8주 안에 상승 밴드가 되는 비율 55%(완만 전체 34%) - 다만 이후 13주 수익률은 시장 대비 -0.6%p로 약해서
+    # '밴드가 위로 돌아서는 중' 표시일 뿐 매수 신호는 아님.
+    pbw = (wk - lo) / (up - lo)
+    trb = (tdir == 0) & (tsc.rolling(4, min_periods=4).min().shift(1) <= -TREND_TH) & (pbw >= 0.5)
 
     def run_len(mask):
         # 끝에서부터 연속 True 개수
@@ -291,6 +296,7 @@ def main(live=None):
             "sl": None if not np.isfinite(slope) else round(slope, 2),
             "tr": None if not np.isfinite(tsc[c].iloc[-1]) else round(float(tsc[c].iloc[-1]), 2),
             "td": None if not np.isfinite(tsc[c].iloc[-1]) else int(tdir[c].iloc[-1]),
+            "rb": 1 if bool(trb[c].iloc[-1]) else 0,
             "tw": None if not np.isfinite(tsc[c].iloc[-1]) else int(tw[j]),
         })
 
@@ -364,7 +370,7 @@ TEMPLATE = r"""<!doctype html>
   .t3 { background:#c92a2a; color:#fff; } .t2 { background:#5c2b2b; color:#ffc9c9; } .t1 { background:#3a2c2f; color:#e6b8b8; }
   .t0 { background:#2b3a33; color:#b2f2bb; } .tm1 { background:#272f3d; color:#b4c6e7; } .tm2 { background:#1f3256; color:#c5d8ff; }
   .tm3 { background:#1c5bd6; color:#fff; } .tna { background:#2a2e37; color:#9aa0a6; } .sq { background:#7048e8; color:#fff; margin-left:3px; }
-  .tu { background:#5c2b2b; color:#ffc9c9; } .tf { background:#2a2e37; color:#c9ced6; } .tdn { background:#1f3256; color:#c5d8ff; } .fl { background:#e8590c; color:#fff; }
+  .tu { background:#5c2b2b; color:#ffc9c9; } .tf { background:#2a2e37; color:#c9ced6; } .tdn { background:#1f3256; color:#c5d8ff; } .fl { background:#e8590c; color:#fff; } .trb { background:#3b2f4a; color:#e5dbff; }
   .mpb { display:inline-block; padding:0 5px; margin-right:3px; border-radius:4px; font-size:11px; background:#2a2e37; color:#ffd8a8; }
   .mpgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); gap:12px; }
   .mpc { background:#1a1d24; border:1px solid #23262e; border-radius:12px; padding:12px 14px; font-size:12px; color:#9aa0a6; line-height:1.7; }
@@ -426,6 +432,8 @@ TEMPLATE = r"""<!doctype html>
   2011~2026 전종목 주봉 검증에서 이 기준으로 상승·하락이면 다음 4주에도 중심선이 같은 방향으로 간 비율이 92~93%, 완만은 거의 반반이었습니다.
   지금 σ가 아니라 평균 σ로 나누는 건 밴드가 좁아진 저변동 종목이 작은 기울기로도 상승으로 잡히지 않게 하려는 것입니다. <b>방향 지속</b> = 지금 방향이 이어진 주 수(2주 이하면 '전환').
   방향만으로는 이후 수익률 차이가 거의 없었고(13주 시장 대비 ±1%p 안), <b>하락 + 중심선 위</b>(<span class="tag fl">반등 주의</span>, 하락 밴드인데 종가가 중심선 위)만 이후 13주 시장 대비 −0.7~−3%p로 두 기간(2011~17, 2018~26) 모두 약했습니다.
+  <b>반등</b> = 지금 완만인데 지난 4주 안에 하락이었고 종가가 중심선 위. 8주 안에 상승 밴드가 된 비율 55%(완만 전체 34%)로 '밴드가 위로 돌아서는 중'은 잘 잡지만,
+  이후 13주 수익률은 시장 대비 −0.6%p(2011~17 −0.2, 2018~26 −0.8)로 오히려 약했습니다 - 가격이 먼저 올라 밴드가 따라 도는 것이라 매수 신호는 아닙니다.
   <b>상승 + 중앙 근접</b>(눌림, %B 40~60)은 +0.3%p 정도로 약하고 앞 기간엔 없어서 매수 신호로 확인되지는 않았습니다.<br>
   <b>최근 돌파</b> = 10주 안에서 마지막으로 상단을 넘은 주가 몇 주 전인지(0 = 이번 주).<br>
   <b>주봉 기준</b>(2026-12-04부터): 주마다 마지막 종가로 20주 이동평균 ± 2σ. 이번 주는 진행 중이라 오늘(장중엔 잠정) 가격이 이번 주 종가입니다. 연속·최근 돌파는 주 단위, 폭 백분위는 52주, 스퀴즈 후 돌파는 최근 4주 안 스퀴즈.<br>
@@ -457,11 +465,11 @@ const $ = id => document.getElementById(id);
 const ST = {3:['상단 돌파','t3'],2:['상단 근접','t2'],1:['중간 위','t1'],0:['중앙 근접','t0'],'-1':['중간 아래','tm1'],'-2':['하단 근접','tm2'],'-3':['하단 이탈','tm3']};
 const SORDER = [3,2,1,0,-1,-2,-3];
 const TD = {1:['상승','tu'],0:['완만','tf'],'-1':['하락','tdn']};
-const tdTag = r => r.td==null ? '<span class="sub">-</span>' : `<span class="tag ${TD[r.td][1]}">${TD[r.td][0]}</span>`;
+const tdTag = r => r.td==null ? '<span class="sub">-</span>' : r.rb ? '<span class="tag trb" title="완만인데 지난 4주 안에 하락이었고 종가가 중심선 위">반등</span>' : `<span class="tag ${TD[r.td][1]}">${TD[r.td][0]}</span>`;
 // 하락 밴드인데 종가가 중심선 위 = 반등 실패가 잦았던 자리(검증: 이후 13주 시장 대비 -0.7~-3%p, 두 기간 모두)
 const isFail = r => r.td===-1 && r.pb>=50;
 const FILTERS = [['all','전체'],['up','상단 돌파'],['sqb','스퀴즈 후 돌파'],['near','상단 근접'],['rec','최근 5일 돌파'],['mid','중앙 근접'],['sq','스퀴즈'],['lnear','하단 근접'],['low','하단 이탈'],['lboth','하단 근접+이탈'],
-                 ['tup','밴드 상승'],['tflat','밴드 완만'],['tdn','밴드 하락'],['tnew','방향 전환(2주 안)'],['pull','상승 + 중앙 근접'],['fail','하락 + 중심선 위']];
+                 ['tup','밴드 상승'],['trb','밴드 반등'],['tflat','밴드 완만'],['tdn','밴드 하락'],['tnew','방향 전환(2주 안)'],['pull','상승 + 중앙 근접'],['fail','하락 + 중심선 위']];
 let UNLOCK = false; try { UNLOCK = sessionStorage.getItem('mp_unlocked_shared') === '1'; } catch (e) {}
 const HOLD = {}, BYC = {};
 D.rows.forEach(r => BYC[r.c] = r);
@@ -489,7 +497,7 @@ function pass(r) {
     case 'up': return r.st===3; case 'sqb': return r.sqb===1; case 'near': return r.st===2; case 'rec': return r.su>=0 && r.su<5;
     case 'mid': return r.st===0; case 'sq': return r.bwp!=null && r.bwp<=D.sq; case 'lnear': return r.st===-2; case 'low': return r.st===-3;
     case 'lboth': return r.st<=-2;
-    case 'tup': return r.td===1; case 'tflat': return r.td===0; case 'tdn': return r.td===-1;
+    case 'tup': return r.td===1; case 'trb': return r.rb===1; case 'tflat': return r.td===0 && !r.rb; case 'tdn': return r.td===-1;
     case 'tnew': return r.td!=null && r.td!==0 && r.tw<=2; case 'pull': return r.td===1 && r.pb>=40 && r.pb<=60;
     case 'fail': return isFail(r); default: return true;
   }
@@ -500,9 +508,9 @@ function cards(B) {
                  ['lnear','하단 근접 (%B 0~20)', c(r=>r.st===-2)], ['low','하단 이탈', c(r=>r.st===-3)], ['sqb','스퀴즈 후 돌파', c(r=>r.sqb===1)],
                  ['sq','스퀴즈(폭 하위 '+D.sq+'%)', c(r=>r.bwp!=null&&r.bwp<=D.sq)]];
   const above = c(r=>r.pb>=50);
-  const tu = c(r=>r.td===1), tf = c(r=>r.td===0), tdn = c(r=>r.td===-1);
+  const tu = c(r=>r.td===1), trb = c(r=>r.rb===1), tf = c(r=>r.td===0 && !r.rb), tdn = c(r=>r.td===-1);
   $('cards').innerHTML = items.map(([k,l,v]) => `<div class="card" data-k="${k}">${l}<div class="val">${v.toLocaleString()}</div>${(v/n*100).toFixed(1)}% · 필터 안 ${B.length.toLocaleString()}종목 중</div>`).join('')
-    + `<div class="card" data-k="tup">밴드 방향 상승 · 완만 · 하락<div class="val"><span style="color:#ff8787">${(tu/n*100).toFixed(0)}</span> · ${(tf/n*100).toFixed(0)} · <span style="color:#74a7ff">${(tdn/n*100).toFixed(0)}</span>%</div>${tu.toLocaleString()} · ${tf.toLocaleString()} · ${tdn.toLocaleString()}종목</div>`
+    + `<div class="card" data-k="tup">밴드 방향 상승 · 반등 · 완만 · 하락<div class="val"><span style="color:#ff8787">${(tu/n*100).toFixed(0)}</span> · <span style="color:#d0bfff">${(trb/n*100).toFixed(0)}</span> · ${(tf/n*100).toFixed(0)} · <span style="color:#74a7ff">${(tdn/n*100).toFixed(0)}</span>%</div>${tu.toLocaleString()} · ${trb.toLocaleString()} · ${tf.toLocaleString()} · ${tdn.toLocaleString()}종목</div>`
     + `<div class="card" data-k="all">중심선(20주선) 위<div class="val">${(above/n*100).toFixed(1)}%</div>${above.toLocaleString()} / ${B.length.toLocaleString()}종목</div>`;
   document.querySelectorAll('#cards .card').forEach(el => el.onclick = () => { document.querySelector(`#stf button[data-k="${el.dataset.k}"]`).click(); });
 }

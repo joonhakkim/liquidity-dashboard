@@ -42,7 +42,9 @@ def main():
     up, lo = mid + 2 * sd, mid - 2 * sd
     pb = ((wk - lo) / (up - lo) * 100).iloc[-1]
     ok = (wk >= MIN_PX) & tsc.notna()
-    lab = np.where(~ok, "-", np.where(tsc >= TREND_TH, "u", np.where(tsc <= -TREND_TH, "d", "f")))
+    pbw = (wk - lo) / (up - lo)
+    rbm = (tsc.rolling(4, min_periods=4).min().shift(1) <= -TREND_TH) & (pbw >= 0.5)   # 반등 = 완만 중 이것(종목 볼린저 페이지와 같음)
+    lab = np.where(~ok, "-", np.where(tsc >= TREND_TH, "u", np.where(tsc <= -TREND_TH, "d", np.where(rbm, "r", "f"))))
     lab = pd.DataFrame(lab, index=wk.index, columns=wk.columns)
     valid = (lab != "-").sum(axis=1) > 0.5 * lab.shape[1]
     first = int(np.argmax(valid.values))
@@ -112,7 +114,7 @@ TEMPLATE = r"""<!doctype html>
   .tag { display:inline-block; padding:1px 8px; border-radius:999px; font-size:11px; }
   .k_up { background:#c92a2a; color:#fff; } .k_rb { background:#5c2b2b; color:#ffc9c9; } .k_mx { background:#2a2e37; color:#c9ced6; }
   .k_fd { background:#1f3256; color:#c5d8ff; } .k_dn { background:#1c5bd6; color:#fff; } .k_na { background:#1a1d24; color:#6b7280; }
-  .tu { background:#5c2b2b; color:#ffc9c9; } .tf { background:#2a2e37; color:#c9ced6; } .tdn { background:#1f3256; color:#c5d8ff; } .fl { background:#e8590c; color:#fff; }
+  .tu { background:#5c2b2b; color:#ffc9c9; } .tf { background:#2a2e37; color:#c9ced6; } .tdn { background:#1f3256; color:#c5d8ff; } .fl { background:#e8590c; color:#fff; } .trb { background:#3b2f4a; color:#e5dbff; }
   .bar3 { display:inline-flex; width:100px; height:9px; border-radius:3px; overflow:hidden; vertical-align:middle; background:#23262e; }
   .bar3 i { display:block; height:100%; }
   .detail td { background:#0f1115; text-align:left; white-space:normal; padding:12px; }
@@ -185,6 +187,7 @@ TEMPLATE = r"""<!doctype html>
   <tr><td>혼조</td><td>26%</td><td>+0.2</td><td>+0.4</td><td>44%</td></tr></table>
   상승 추세·하락 추세만 두 기간 방향이 같았고(차이 폭은 작음), 반등·꺾임은 오래 가지 않고 방향도 기간마다 달라서 "지금 이렇게 움직이는 중" 표시로 보시면 됩니다.
   섹터 분류는 지금 기준을 과거에 그대로 적용했습니다. 섹터를 누르면 상승·하락 비중 추이와 종목 목록이 열립니다.
+  종목 <span class="tag trb">반등</span> = 완만인데 지난 4주 안에 하락이었고 종가가 중심선 위(섹터 집계에선 완만으로 셈). 8주 안에 상승 밴드가 된 비율 55%(완만 전체 34%)지만 이후 13주 수익률은 시장 대비 −0.6%p로 약했습니다.
   <span class="tag fl">반등 주의</span> = 하락 밴드인데 종가가 중심선 위(종목 검증에서 이후 13주 시장 대비 −0.7~−3%p).
 </div>
 
@@ -194,7 +197,7 @@ const $ = id => document.getElementById(id);
 const W = D.weeks.length;
 const K = {up:['상승 추세','k_up'], rb:['반등','k_rb'], mx:['혼조','k_mx'], fd:['꺾임','k_fd'], dn:['하락 추세','k_dn'], na:['종목 부족','k_na']};
 const KORD = ['up','rb','mx','fd','dn'];
-const TD = {u:['상승','tu'], f:['완만','tf'], d:['하락','tdn']};
+const TD = {u:['상승','tu'], r:['반등','trb'], f:['완만','tf'], d:['하락','tdn']};
 const MIN_N = 8;
 let CURL = [], SI = -1, pch = null, pch2 = null;
 const HS = {U:{kf:'', sortK:'net', sortDir:-1, openS:null, chart:null, S:[]}, N:{kf:'', sortK:'net', sortDir:-1, openS:null, chart:null, S:[]}};
@@ -204,7 +207,7 @@ const pc = (v, d=0) => v==null||isNaN(v) ? '<span class="sub">-</span>' : `<span
 
 function agg(rs) {
   const U = new Array(W).fill(0), F = new Array(W).fill(0), Dn = new Array(W).fill(0);
-  rs.forEach(r => { for (let i = 0; i < W; i++) { const ch = r.L[i]; if (ch==='u') U[i]++; else if (ch==='f') F[i]++; else if (ch==='d') Dn[i]++; } });
+  rs.forEach(r => { for (let i = 0; i < W; i++) { const ch = r.L[i]; if (ch==='u') U[i]++; else if (ch==='f' || ch==='r') F[i]++; else if (ch==='d') Dn[i]++; } });
   const n = U.map((u,i) => u + F[i] + Dn[i]);
   const up = U.map((u,i) => n[i] ? u/n[i]*100 : null), dn = Dn.map((d,i) => n[i] ? d/n[i]*100 : null), fl = F.map((f,i) => n[i] ? f/n[i]*100 : null);
   const net = up.map((u,i) => u==null ? null : u - dn[i]);
@@ -235,7 +238,7 @@ function sectorsOf(R, Mk) {
     const a = agg(rs), i = W-1;
     return {s, rs, a, kind: a.kind[i], prev: a.kind[i-1], run: runLen(a.kind), n: a.n[i], up: a.up[i], fl: a.fl[i], dn: a.dn[i], net: a.net[i],
             d4: a.net[i]!=null && a.net[i-4]!=null ? a.net[i] - a.net[i-4] : null, rel: a.net[i]!=null && Mk.net[i]!=null ? a.net[i] - Mk.net[i] : null,
-            fail: rs.filter(r => r.L[W-1]==='d' && r.pb!=null && r.pb>=50).length};
+            fail: rs.filter(r => r.L[W-1]==='d' && r.pb!=null && r.pb>=50).length, rbn: rs.filter(r => r.L[W-1]==='r').length};
   }).filter(x => x.n > 0);
 }
 function render() {
@@ -260,7 +263,7 @@ function renderHalf(h) {
     if (sk==='s') return a.s.localeCompare(b.s,'ko') * st.sortDir;
     let x = a[sk], y = b[sk]; if (sk==='kind') { x = ko[x]; y = ko[y]; }
     if (x==null && y==null) return 0; if (x==null) return 1; if (y==null) return -1; return (x - y) * st.sortDir; });
-  const COLS = [['s','섹터'],['kind','분류'],['run','지속(주)'],['n','종목'],['up','상승·완만·하락%'],['net','순'],['d4','4주 변화'],['rel','시장 대비'],['fail','반등 주의'],['sp','순 26주(점선=시장)']];
+  const COLS = [['s','섹터'],['kind','분류'],['run','지속(주)'],['n','종목'],['up','상승·완만·하락%'],['net','순'],['d4','4주 변화'],['rel','시장 대비'],['rbn','종목 반등'],['fail','반등 주의'],['sp','순 26주(점선=시장)']];
   let t = '<tr>' + COLS.map(([k,l]) => `<th data-k="${k}" class="${k===sk?'sorted':''}">${l}${k===sk?(st.sortDir<0?' ▼':' ▲'):''}</th>`).join('') + '</tr>';
   L.forEach(x => {
     const kk = K[x.kind], p = K[x.prev] || K.na;
@@ -268,7 +271,7 @@ function renderHalf(h) {
       <td><span class="tag ${kk[1]}">${kk[0]}</span>${x.prev!==x.kind && x.kind!=='na' ? `<span class="b3n">지난주 ${p[0]}</span>` : ''}</td>
       <td>${x.kind==='na'?'-':x.run}</td><td>${x.n}</td>
       <td><span class="bar3"><i style="width:${x.up}%;background:#e03131"></i><i style="width:${x.fl}%;background:#495057"></i><i style="width:${x.dn}%;background:#1c7ed6"></i></span><span class="b3n">${f0(x.up)} · ${f0(x.fl)} · ${f0(x.dn)}</span></td>
-      <td>${pc(x.net)}</td><td>${pc(x.d4)}</td><td>${pc(x.rel)}</td><td>${x.fail||'<span class="sub">-</span>'}</td><td>${spark(x.a.net, M.net)}</td></tr>`;
+      <td>${pc(x.net)}</td><td>${pc(x.d4)}</td><td>${pc(x.rel)}</td><td>${x.rbn||'<span class="sub">-</span>'}</td><td>${x.fail||'<span class="sub">-</span>'}</td><td>${spark(x.a.net, M.net)}</td></tr>`;
     if (st.openS === x.s) t += `<tr class="detail"><td colspan="${COLS.length}">${detail(x, h)}</td></tr>`;
   });
   $('tbl_'+h).innerHTML = t;
