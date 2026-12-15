@@ -97,7 +97,7 @@ def main():
     top = out[:200]
     ok = [r for r in top if r["sk"] in ("up", "rb", "mx") and r["td"] in ("u", "f", "r")]
     na = [r for r in ok if r["td"] == "u" and r["pb"] is not None and 40 <= r["pb"] <= 60]
-    nb = [r for r in ok if r["td"] == "r"]
+    nb = [r for r in ok if r["sk"] == "rb" and r["pb"] is not None and r["pb"] <= 20]
     print(f"성장률 순위 {len(out)}종목(추정치 {ed}, 볼린저 {bb['asof']}) | 상위200 통과 {len(ok)} -> A {len(na)} · B {len(nb)} | 저장 완료: {OUT_PATH} ({len(html) // 1024}KB)")
 
 
@@ -160,6 +160,7 @@ TEMPLATE = r"""<!DOCTYPE html>
     <span class="grp">② 섹터 분류 <label><input type="checkbox" class="skf" value="up" checked>상승 추세</label><label><input type="checkbox" class="skf" value="rb" checked>반등</label><label><input type="checkbox" class="skf" value="mx" checked>완만</label><label><input type="checkbox" class="skf" value="fd">꺾임</label><label><input type="checkbox" class="skf" value="dn">하락 추세</label></span>
     <span class="grp">③ 종목 밴드 상승·완만(반등 포함)</span>
     <span class="grp">A 중심선 근처 %B <input type="number" id="alo" value="40" step="5"> ~ <input type="number" id="ahi" value="60" step="5"></span>
+    <span class="grp">B 섹터 반등 + 하단 근처 %B ≤ <input type="number" id="bhi" value="20" step="5"></span>
     <label>시총 <select id="cap" style="width:auto"><option value="0">전체</option><option value="1000">1,000억+</option><option value="2000">2,000억+</option><option value="5000">5,000억+</option></select></label>
   </div>
   <div class="funnel" id="funnel"></div>
@@ -169,11 +170,14 @@ TEMPLATE = r"""<!DOCTYPE html>
   <div class="box"><h2><span class="tag tu">상승</span> A · 상승 추세 + 중심선 근처 <span class="sub" id="cA"></span></h2>
     <div class="desc">종목 밴드가 상승(방향 점수 +0.25 이상)인데 종가가 중심선 근처(%B 40~60)까지 내려와 있는 종목 - 올라가는 밴드 안에서 쉬는 자리</div>
     <div class="tblwrap"><table id="tA"></table></div></div>
-  <div class="box"><h2><span class="tag trb">반등</span> B · 하단에서 올라오는 중 <span class="sub" id="cB"></span></h2>
-    <div class="desc">밴드는 완만한데 지난 4주 안에 하단 근처(%B 20 이하)까지 갔다가 지금 %B 30~60으로 올라오는 중(이번 주 %B 상승)인 종목</div>
+  <div class="box"><h2><span class="tag k_rb">섹터 반등</span> B · 반등 섹터 안 하단 근처 종목 <span class="sub" id="cB"></span></h2>
+    <div class="desc">섹터 볼린저 분류가 '반등'인 섹터에서, 종목 밴드는 상승·완만이고 종가가 밴드 하단 근처(%B 20 이하, 하단 아래 포함)인 종목 - 섹터는 돌아서는데 아직 아래에 있는 종목</div>
     <div class="tblwrap"><table id="tB"></table></div></div>
 </div>
-<details class="box"><summary>그 밖 통과 종목 <span class="sub" id="cC"></span> <span class="sub" style="font-size:12px">· ①②③은 통과했지만 A·B 자리는 아닌 종목(상승인데 중심선에서 멀거나, 그냥 완만)</span></summary>
+<div class="box"><h2><span class="tag trb">반등</span> 참고 · 하단에서 올라오는 중 <span class="sub" id="cR"></span></h2>
+  <div class="desc">종목 밴드 '반등'(완만인데 지난 4주 안에 %B 20 이하였다가 지금 30~60으로 올라오는 중) - 섹터는 ②에서 고른 분류 전체, B에 든 종목은 뺌</div>
+  <div class="tblwrap"><table id="tR"></table></div></div>
+<details class="box"><summary>그 밖 통과 종목 <span class="sub" id="cC"></span> <span class="sub" style="font-size:12px">· ①②③은 통과했지만 A·B·참고 자리는 아닌 종목</span></summary>
   <div class="tblwrap"><table id="tC"></table></div></details>
 
 <div id="ov"><div id="pn">
@@ -188,12 +192,15 @@ TEMPLATE = r"""<!DOCTYPE html>
 <div class="note">
   <b>순서</b> ① 이익추정치 상향 트래커의 <b>2026→2028(2년 합산) 영업이익 성장률</b> 높은 순(숫자로 나오는 종목만, 흑자전환 등 상태 표시 종목 제외 · 순위는 섹터·시총 필터 없이 전체에서 매김) →
   ② <b>섹터 볼린저 분류</b>(섹터별 볼린저 추세 페이지와 같은 규칙, 시총 전체 기준, 우리 유니버스 섹터·네이버 섹터 따로) →
-  ③ <b>종목 밴드 방향</b>이 상승 또는 완만(반등 포함, 하락 제외) → A·B로 나눔.<br>
+  ③ <b>종목 밴드 방향</b>이 상승 또는 완만(반등 포함, 하락 제외) → A(상승 + 중심선 근처)·B(섹터 반등 + 하단 근처)로 나눔. B는 2026-12-15 사용자 요청으로 '섹터 반등 + 밴드 하단 종목'으로 바꿈(전 B였던 '하단에서 올라오는 중'은 참고 칸).<br>
   밴드 방향 = (20주 중심선 − 4주 전 중심선) ÷ 최근 20주 평균 σ: +0.25 이상 상승, −0.25 이하 하락, 그 사이 완만. %B = (종가 − 하단) ÷ (상단 − 하단) × 100(50 = 중심선).<br>
   <b>검증</b>(2011~2026 전종목 주봉, 추정치 조건 없이 볼린저 자리만, 이후 13주 시장 대비 초과수익 %p):
   <table><tr><th>자리</th><th>전체 중 비중</th><th>13주 초과</th><th>2011~17</th><th>2018~26</th></tr>
   <tr><td>A 상승 + %B 40~60</td><td>5.2%</td><td>+0.30</td><td>+0.05</td><td>+0.48</td></tr>
-  <tr><td>B 반등(완만, 하단에서 올라오는 중)</td><td>2.0%</td><td>+0.75</td><td>+0.70</td><td>+0.78</td></tr>
+  <tr><td>B 섹터 반등 + 상승·완만 + %B ≤20</td><td>0.6%</td><td>−0.46</td><td>−0.43</td><td>−0.48</td></tr>
+  <tr><td>참고: 섹터 반등 + %B ≤20(하락 밴드 포함)</td><td>1.6%</td><td>+0.22</td><td>+0.25</td><td>+0.21</td></tr>
+  <tr><td>참고 반등(완만, 하단에서 올라오는 중)</td><td>2.0%</td><td>+0.75</td><td>+0.70</td><td>+0.78</td></tr>
+  <tr><td>참고 반등 중 섹터도 반등</td><td>0.3%</td><td>+1.18</td><td>+1.92</td><td>+0.92</td></tr>
   <tr><td>참고: 같은 모양인데 밴드가 하락(%B 30~50)</td><td>3.6%</td><td>−0.36</td><td>−0.82</td><td>−0.12</td></tr>
   <tr><td>참고: 상승 + 상단(%B 80+)</td><td>12.5%</td><td>+0.40</td><td>+0.62</td><td>+0.23</td></tr></table>
   두 자리 모두 차이 폭은 작습니다(종목 하나의 13주 수익률 흩어짐에 비하면 미미). 추정치 조건까지 넣은 과거 검증은 과거 컨센서스 데이터가 없어 하지 못했습니다.
@@ -206,8 +213,8 @@ const $ = id => document.getElementById(id);
 const W = D.weeks.length;
 const K = {up:['상승 추세','k_up'], rb:['반등','k_rb'], mx:['완만','k_mx'], fd:['꺾임','k_fd'], dn:['하락 추세','k_dn'], na:['종목 부족','k_na']};
 const TD = {u:['상승','tu'], r:['반등','trb'], f:['완만','tf'], d:['하락','tdn'], '-':['-','k_na']};
-const ST = {A:{k:'rk', d:1}, B:{k:'rk', d:1}, C:{k:'rk', d:1}};
-let SETS = {A:[], B:[], C:[]}, CURL = [], SI = -1, pch = null, pch2 = null;
+const ST = {A:{k:'rk', d:1}, B:{k:'rk', d:1}, R:{k:'rk', d:1}, C:{k:'rk', d:1}};
+let SETS = {A:[], B:[], R:[], C:[]}, CURL = [], SI = -1, pch = null, pch2 = null;
 const pc = (v, d=0) => v==null||isNaN(v) ? '<span class="sub">-</span>' : `<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${v.toFixed(d)}</span>`;
 const num = v => v==null ? '<span class="sub">-</span>' : v.toLocaleString();
 const gr = v => v==null ? '<span class="sub">-</span>' : (v >= 1000 ? `<span class="pos">+${Math.round(v).toLocaleString()}%</span>` : pc(v, 0) + '%');
@@ -220,21 +227,22 @@ function pbBar(r) {
     + `${lo!=null && r.td==='r' ? `<i style="left:calc(${lo}% - 1px);background:#74a7ff"></i>` : ''}<i style="left:calc(${x(r.pb)}% - 1px);background:#e6e6e6"></i></span>${r.pb.toFixed(0)}`;
 }
 function render() {
-  const N = +$('topn').value || 200, cap = +$('cap').value, alo = +$('alo').value, ahi = +$('ahi').value;
+  const N = +$('topn').value || 200, cap = +$('cap').value, alo = +$('alo').value, ahi = +$('ahi').value, bhi = +$('bhi').value;
   const sks = [...document.querySelectorAll('.skf:checked')].map(e => e.value);
   const top = D.rows.slice(0, N).filter(r => !cap || (r.cap != null && r.cap >= cap));
   const s2 = top.filter(r => sks.includes(r.sk));
   const s3 = s2.filter(r => ['u','f','r'].includes(r.td));
   SETS.A = s3.filter(r => r.td==='u' && r.pb!=null && r.pb >= alo && r.pb <= ahi);
-  SETS.B = s3.filter(r => r.td==='r');
-  SETS.C = s3.filter(r => !SETS.A.includes(r) && !SETS.B.includes(r));
+  SETS.B = s3.filter(r => r.sk==='rb' && r.pb!=null && r.pb <= bhi);
+  SETS.R = s3.filter(r => r.td==='r' && !SETS.B.includes(r));
+  SETS.C = s3.filter(r => !SETS.A.includes(r) && !SETS.B.includes(r) && !SETS.R.includes(r));
   const nNoBB = top.filter(r => !r.L).length;
   $('funnel').innerHTML = `<span class="st">추정치 성장률 순위 대상<b>${D.rows.length}</b></span><span class="ar">→</span>`
     + `<span class="st">① 상위 ${N}위${cap ? ` · 시총 ${cap.toLocaleString()}억+` : ''}<b>${top.length}</b></span><span class="ar">→</span>`
     + `<span class="st">② 섹터 통과<b>${s2.length}</b></span><span class="ar">→</span><span class="st">③ 종목 밴드 통과<b>${s3.length}</b></span><span class="ar">→</span>`
-    + `<span class="st"><span class="tag tu">A</span><b>${SETS.A.length}</b></span><span class="st"><span class="tag trb">B</span><b>${SETS.B.length}</b></span><span class="st">그 밖<b>${SETS.C.length}</b></span>`
+    + `<span class="st"><span class="tag tu">A</span><b>${SETS.A.length}</b></span><span class="st"><span class="tag k_rb">B</span><b>${SETS.B.length}</b></span><span class="st">참고 반등<b>${SETS.R.length}</b></span><span class="st">그 밖<b>${SETS.C.length}</b></span>`
     + (nNoBB ? `<span class="sub">· 볼린저 데이터 없는 종목 ${nNoBB}개(상장 20주 미만 등)는 ②에서 빠짐</span>` : '');
-  ['A','B','C'].forEach(t => drawT(t));
+  ['A','B','R','C'].forEach(t => drawT(t));
 }
 const COLS = [['rk','순위'],['n','종목'],['s','섹터'],['sk','섹터 분류'],['td','밴드'],['tr','방향 점수'],['tw','지속(주)'],['pb','%B'],['pm','4주 최저 %B'],
   ['g13','26→28'],['g12','26→27'],['g23','27→28'],['o1','26E OP'],['o3','28E OP'],['w1','26E 1주'],['w2','27E 1주'],['cap','시총(억)']];
