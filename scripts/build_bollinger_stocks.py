@@ -37,6 +37,7 @@ DETAIL_DIR = os.path.join(BASE_DIR, "docs", "bollinger_stock_data")
 OP_BAND_SUMMARY_PATH = os.path.join(BASE_DIR, "data", "screening", "op_band_summary.csv")
 KEEP_DAYS = 760          # 달력일 - 약 2년(500거래일)
 N, K = 20, 2.0           # 표 기본값(차트는 브라우저에서 바꿀 수 있음)
+TREND_TH = 0.25          # 밴드 방향 문턱(4주 중심선 변화 / 20주 평균 σ)
 PCT_WIN = 250            # 밴드폭 백분위 기간(1년)
 SQUEEZE = 10             # 밴드폭 1년 백분위 이하 = 스퀴즈
 PCT_WIN_W = 52           # 주봉 밴드폭 백분위 기간(52주)
@@ -228,6 +229,13 @@ def main(live=None):
     bw = (up - lo) / mid * 100
     bwp = bw.rolling(PCT_WIN_W, min_periods=26).rank(pct=True) * 100
     above, below = wk > up, wk < lo
+    # 밴드 방향(2026-12-15 검증): 점수 = (중심선 - 4주 전 중심선) / 최근 20주 평균 σ, ±0.25 밖이면 상승·하락, 안이면 완만.
+    # 지금 σ로 나누면 밴드가 좁아진 저변동 종목(예: 삼양식품)이 작은 기울기로도 상승이 돼서 평균 σ로 나눈다.
+    # 2011~2026 주봉 검증: 다음 4주 같은 방향 유지 상승 92%·하락 93%(지금 σ 방식 89·90%).
+    sda = sd.rolling(N, min_periods=10).mean()
+    tsc = (mid - mid.shift(4)) / sda
+    tdir = pd.DataFrame(np.where(tsc >= TREND_TH, 1, np.where(tsc <= -TREND_TH, -1, 0)), index=tsc.index, columns=tsc.columns)
+    tdir = tdir.where(tsc.notna())
 
     def run_len(mask):
         # 끝에서부터 연속 True 개수
@@ -242,6 +250,8 @@ def main(live=None):
         return out
 
     ra, rb = run_len(above), run_len(below)
+    tlast = tdir.iloc[-1]
+    tw = run_len(tdir.eq(tlast, axis=1) & tdir.notna())     # 지금 방향이 이어진 주 수
     # 최근 상단 돌파 후 지난 주 수(10주 안에서만), 스퀴즈 후 돌파 = 최근 4주 안에 스퀴즈
     last10 = above.values[-10:][::-1]
     since_up = np.where(last10.any(axis=0), last10.argmax(axis=0), -1)
@@ -279,6 +289,9 @@ def main(live=None):
             "uu": round((up[c].iloc[-1] / x[-1] - 1) * 100, 1), "md": round((m[-1] / x[-1] - 1) * 100, 1),
             "dl": round((lo[c].iloc[-1] / x[-1] - 1) * 100, 1), "rr": round((1 - float(p)) / float(p), 2) if 0 < p < 1 else None,
             "sl": None if not np.isfinite(slope) else round(slope, 2),
+            "tr": None if not np.isfinite(tsc[c].iloc[-1]) else round(float(tsc[c].iloc[-1]), 2),
+            "td": None if not np.isfinite(tsc[c].iloc[-1]) else int(tdir[c].iloc[-1]),
+            "tw": None if not np.isfinite(tsc[c].iloc[-1]) else int(tw[j]),
         })
 
     # 상세 json은 확정 빌드에서만 쓴다 - 장중 잠정(10시·13시)은 html의 오늘 종가(px)를 브라우저가 json 끝에 붙인다
@@ -351,6 +364,7 @@ TEMPLATE = r"""<!doctype html>
   .t3 { background:#c92a2a; color:#fff; } .t2 { background:#5c2b2b; color:#ffc9c9; } .t1 { background:#3a2c2f; color:#e6b8b8; }
   .t0 { background:#2b3a33; color:#b2f2bb; } .tm1 { background:#272f3d; color:#b4c6e7; } .tm2 { background:#1f3256; color:#c5d8ff; }
   .tm3 { background:#1c5bd6; color:#fff; } .tna { background:#2a2e37; color:#9aa0a6; } .sq { background:#7048e8; color:#fff; margin-left:3px; }
+  .tu { background:#5c2b2b; color:#ffc9c9; } .tf { background:#2a2e37; color:#c9ced6; } .tdn { background:#1f3256; color:#c5d8ff; } .fl { background:#e8590c; color:#fff; }
   .mpb { display:inline-block; padding:0 5px; margin-right:3px; border-radius:4px; font-size:11px; background:#2a2e37; color:#ffd8a8; }
   .mpgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); gap:12px; }
   .mpc { background:#1a1d24; border:1px solid #23262e; border-radius:12px; padding:12px 14px; font-size:12px; color:#9aa0a6; line-height:1.7; }
@@ -408,6 +422,11 @@ TEMPLATE = r"""<!doctype html>
   <b>손익비</b>(지금 위치 기준) = 상단까지 남은 상승 여력 ÷ 하단까지 하락폭 = (100 − %B) ÷ %B. 1 미만이면 하단까지 빠질 폭이 상단까지 오를 폭보다 큼(주황), 2 이상은 초록.
   상단 위·하단 아래(밴드 밖)는 계산하지 않음. <b>상단까지·중심선까지·하단까지</b> = 지금 가격에서 그 선까지 몇 %인지(오늘 밴드 기준, 밴드는 매일 움직임).<br>
   봉은 KRX 시가·고가·저가(최근 약 1년), 장중 잠정·그 이전은 전일 종가를 시가로 본 빈 몸통입니다. 자동 추세선은 '추세선 (Finviz식)' 페이지에 따로 있습니다.<br>
+  <b>밴드 방향</b>(2026-12-15) = (지금 20주 중심선 − 4주 전 중심선) ÷ 최근 20주 평균 σ. +0.25 이상 <b>상승</b>, −0.25 이하 <b>하락</b>, 그 사이 <b>완만</b>.
+  2011~2026 전종목 주봉 검증에서 이 기준으로 상승·하락이면 다음 4주에도 중심선이 같은 방향으로 간 비율이 92~93%, 완만은 거의 반반이었습니다.
+  지금 σ가 아니라 평균 σ로 나누는 건 밴드가 좁아진 저변동 종목이 작은 기울기로도 상승으로 잡히지 않게 하려는 것입니다. <b>방향 지속</b> = 지금 방향이 이어진 주 수(2주 이하면 '전환').
+  방향만으로는 이후 수익률 차이가 거의 없었고(13주 시장 대비 ±1%p 안), <b>하락 + 중심선 위</b>(<span class="tag fl">반등 주의</span>, 하락 밴드인데 종가가 중심선 위)만 이후 13주 시장 대비 −0.7~−3%p로 두 기간(2011~17, 2018~26) 모두 약했습니다.
+  <b>상승 + 중앙 근접</b>(눌림, %B 40~60)은 +0.3%p 정도로 약하고 앞 기간엔 없어서 매수 신호로 확인되지는 않았습니다.<br>
   <b>최근 돌파</b> = 10주 안에서 마지막으로 상단을 넘은 주가 몇 주 전인지(0 = 이번 주).<br>
   <b>주봉 기준</b>(2026-12-04부터): 주마다 마지막 종가로 20주 이동평균 ± 2σ. 이번 주는 진행 중이라 오늘(장중엔 잠정) 가격이 이번 주 종가입니다. 연속·최근 돌파는 주 단위, 폭 백분위는 52주, 스퀴즈 후 돌파는 최근 4주 안 스퀴즈.<br>
   장중(10시·13시)에는 네이버 시세 등락률로 오늘 값을 잠정 반영하고, 확정 종가(다음 날 아침 KRX 또는 밴드 갱신)가 들어오면 자동으로 바뀝니다.<br>
@@ -437,7 +456,12 @@ const D = __DATA__;
 const $ = id => document.getElementById(id);
 const ST = {3:['상단 돌파','t3'],2:['상단 근접','t2'],1:['중간 위','t1'],0:['중앙 근접','t0'],'-1':['중간 아래','tm1'],'-2':['하단 근접','tm2'],'-3':['하단 이탈','tm3']};
 const SORDER = [3,2,1,0,-1,-2,-3];
-const FILTERS = [['all','전체'],['up','상단 돌파'],['sqb','스퀴즈 후 돌파'],['near','상단 근접'],['rec','최근 5일 돌파'],['mid','중앙 근접'],['sq','스퀴즈'],['lnear','하단 근접'],['low','하단 이탈'],['lboth','하단 근접+이탈']];
+const TD = {1:['상승','tu'],0:['완만','tf'],'-1':['하락','tdn']};
+const tdTag = r => r.td==null ? '<span class="sub">-</span>' : `<span class="tag ${TD[r.td][1]}">${TD[r.td][0]}</span>`;
+// 하락 밴드인데 종가가 중심선 위 = 반등 실패가 잦았던 자리(검증: 이후 13주 시장 대비 -0.7~-3%p, 두 기간 모두)
+const isFail = r => r.td===-1 && r.pb>=50;
+const FILTERS = [['all','전체'],['up','상단 돌파'],['sqb','스퀴즈 후 돌파'],['near','상단 근접'],['rec','최근 5일 돌파'],['mid','중앙 근접'],['sq','스퀴즈'],['lnear','하단 근접'],['low','하단 이탈'],['lboth','하단 근접+이탈'],
+                 ['tup','밴드 상승'],['tflat','밴드 완만'],['tdn','밴드 하락'],['tnew','방향 전환(2주 안)'],['pull','상승 + 중앙 근접'],['fail','하락 + 중심선 위']];
 let UNLOCK = false; try { UNLOCK = sessionStorage.getItem('mp_unlocked_shared') === '1'; } catch (e) {}
 const HOLD = {}, BYC = {};
 D.rows.forEach(r => BYC[r.c] = r);
@@ -464,7 +488,10 @@ function pass(r) {
   switch (flt) {
     case 'up': return r.st===3; case 'sqb': return r.sqb===1; case 'near': return r.st===2; case 'rec': return r.su>=0 && r.su<5;
     case 'mid': return r.st===0; case 'sq': return r.bwp!=null && r.bwp<=D.sq; case 'lnear': return r.st===-2; case 'low': return r.st===-3;
-    case 'lboth': return r.st<=-2; default: return true;
+    case 'lboth': return r.st<=-2;
+    case 'tup': return r.td===1; case 'tflat': return r.td===0; case 'tdn': return r.td===-1;
+    case 'tnew': return r.td!=null && r.td!==0 && r.tw<=2; case 'pull': return r.td===1 && r.pb>=40 && r.pb<=60;
+    case 'fail': return isFail(r); default: return true;
   }
 }
 function cards(B) {
@@ -473,11 +500,13 @@ function cards(B) {
                  ['lnear','하단 근접 (%B 0~20)', c(r=>r.st===-2)], ['low','하단 이탈', c(r=>r.st===-3)], ['sqb','스퀴즈 후 돌파', c(r=>r.sqb===1)],
                  ['sq','스퀴즈(폭 하위 '+D.sq+'%)', c(r=>r.bwp!=null&&r.bwp<=D.sq)]];
   const above = c(r=>r.pb>=50);
+  const tu = c(r=>r.td===1), tf = c(r=>r.td===0), tdn = c(r=>r.td===-1);
   $('cards').innerHTML = items.map(([k,l,v]) => `<div class="card" data-k="${k}">${l}<div class="val">${v.toLocaleString()}</div>${(v/n*100).toFixed(1)}% · 필터 안 ${B.length.toLocaleString()}종목 중</div>`).join('')
+    + `<div class="card" data-k="tup">밴드 방향 상승 · 완만 · 하락<div class="val"><span style="color:#ff8787">${(tu/n*100).toFixed(0)}</span> · ${(tf/n*100).toFixed(0)} · <span style="color:#74a7ff">${(tdn/n*100).toFixed(0)}</span>%</div>${tu.toLocaleString()} · ${tf.toLocaleString()} · ${tdn.toLocaleString()}종목</div>`
     + `<div class="card" data-k="all">중심선(20주선) 위<div class="val">${(above/n*100).toFixed(1)}%</div>${above.toLocaleString()} / ${B.length.toLocaleString()}종목</div>`;
   document.querySelectorAll('#cards .card').forEach(el => el.onclick = () => { document.querySelector(`#stf button[data-k="${el.dataset.k}"]`).click(); });
 }
-const COLS0 = [['n','종목','l'],['s','섹터','l'],['m','시장','l'],['mpw','MP 보유(비중%)'],['cap','시총(억)'],['px','종가'],['d1','1일%'],['dw','1주%'],['d20','20일%'],['st','상태'],['pb','%B'],['run','연속(주)'],['su','최근 돌파'],
+const COLS0 = [['n','종목','l'],['s','섹터','l'],['m','시장','l'],['mpw','MP 보유(비중%)'],['cap','시총(억)'],['px','종가'],['d1','1일%'],['dw','1주%'],['d20','20일%'],['st','상태'],['td','밴드 방향'],['tr','방향 점수'],['tw','방향 지속(주)'],['pb','%B'],['run','연속(주)'],['su','최근 돌파'],
               ['uu','상단까지%'],['md','중심선까지%'],['dl','하단까지%'],['rr','손익비'],['bw','밴드폭%'],['bwp','폭 백분위(52주)'],['sl','20주선 기울기(4주)%']];
 let COLS = COLS0.filter(c => c[0] !== 'mpw');
 function render() {
@@ -497,6 +526,8 @@ function render() {
     return `<tr class="st" data-i="${i}"><td>${r.n} <span class="sub">${r.c}</span></td><td>${r.s}${r.u?'':' <span class="sub">·N</span>'}</td><td>${r.m==='P'?'코스피':'코스닥'}</td>
       ${mpc}<td>${r.cap==null?'-':r.cap.toLocaleString()}</td><td>${r.px==null?'-':r.px.toLocaleString()}</td><td>${pc(r.d1,2)}</td><td>${pc(r.dw)}</td><td>${pc(r.d20)}</td>
       <td><span class="tag ${t[1]}">${t[0]}</span>${r.sqb?'<span class="tag sq">스퀴즈 후</span>':''}</td>
+      <td>${tdTag(r)}${isFail(r)?' <span class="tag fl" title="하락 밴드인데 종가가 중심선 위 - 반등 실패가 잦았던 자리">반등 주의</span>':''}</td><td>${pc(r.tr,2)}</td>
+      <td>${r.tw==null?'<span class="sub">-</span>':r.tw}${r.td && r.tw!=null && r.tw<=2?' <span class="tag sq">전환</span>':''}</td>
       <td>${fmt(r.pb)}<span class="bar"><b style="left:${20/140*100}%;right:${20/140*100}%"></b><i style="left:calc(${pbx}% - 1px)"></i></span></td>
       <td>${r.run||'<span class="sub">-</span>'}</td><td>${r.su<0?'<span class="sub">-</span>':r.su===0?'이번 주':r.su+'주 전'}</td>
       <td>${pc(r.uu)}</td><td>${pc(r.md)}</td><td>${pc(r.dl)}</td><td>${rrTxt(r)}</td>
@@ -666,7 +697,7 @@ function draw() {
       + ` · 보유 ${mp.hold.length}종목 · ${CUR.k+1} / ${D.mp.length} MP${cs.length < n ? ` · <b style="color:#ffa94d">지수 이력 ${cs.length}일이라 ${n}일 밴드가 아직 안 그려집니다</b>` : ''}`;
   } else {
   const t = ST[r.st];
-  $('pt').innerHTML = `${r.n} <span class="sub" style="font-size:13px">${r.c} · ${r.m==='P'?'코스피':'코스닥'} · ${r.s}</span> <span class="tag ${t[1]}">${t[0]}</span>`;
+  $('pt').innerHTML = `${r.n} <span class="sub" style="font-size:13px">${r.c} · ${r.m==='P'?'코스피':'코스닥'} · ${r.s}</span> <span class="tag ${t[1]}">${t[0]}</span> 밴드 ${tdTag(r)}<span class="sub" style="font-size:12px"> ${r.tr==null?'':(r.tr>0?'+':'')+r.tr.toFixed(2)} · ${r.tw==null?'':r.tw+'주째'}</span>${isFail(r)?' <span class="tag fl">반등 주의</span>':''}`;
   const rrl = ` · 상단까지 ${pc(r.uu)}% · 중심선까지 ${pc(r.md)}% · 하단까지 ${pc(r.dl)}% · 손익비 ${rrTxt(r)}`;
   const hold = UNLOCK && HOLD[r.c] ? ' · MP ' + HOLD[r.c].map(x => `<span class="mpb">${x.sh} ${x.w.toFixed(1)}%</span>`).join('') : '';
   $('pi').innerHTML = `종가 ${r.px==null?'-':r.px.toLocaleString()} (${r.d1==null?'-':(r.d1>0?'+':'')+r.d1+'%'}) · 시총 ${r.cap==null?'-':r.cap.toLocaleString()+'억'} · `
