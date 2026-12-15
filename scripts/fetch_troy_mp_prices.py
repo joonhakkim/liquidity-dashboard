@@ -20,6 +20,8 @@ DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "data")
 # 코스닥150 선물(롱숏 MP 숏용, 2026-12-09 "인버스ETF 말고 코스닥150 선물 숏으로, 오늘 종가부터 계약수로").
 # 네이버엔 코스닥150 선물 시세가 없고 KRX Open API 파생 서비스는 키 권한이 없어서(401), 실제 선물 종가를 기준일에
 # 한 번 받아 두고(kq150_futures_anchor.csv) 그 뒤로는 KODEX 코스닥150선물인버스(251340)의 일별 등락률을 뒤집어
+# [2026-12-15 사용자 "ETF로 하지 말고 선물로" -> 실제 종가를 한경 페이지에서 매일 기록(kq150_futures_close.csv)해 그 값을 쓰고,
+#  인버스 등락률은 기록이 빠진 날만 메움. 아래 설명은 처음 방식]
 # 이어 붙인다(인버스 = 코스닥150 선물 -1배를 매일 맞추므로, -등락률 = 선물 하루 수익률, 롤오버까지 이어진 연속가격).
 # 1계약 = 지수 1포인트당 1만원 -> 매매일지 수량(shares) = 계약수 x 10,000.
 FUT_CODE = "KQ150F"
@@ -29,22 +31,78 @@ FUT_PROXY_CODE = "251340"
 FUT_ANCHOR_PATH = os.path.join(DATA_DIR, "manual", "kq150_futures_anchor.csv")
 
 
+FUT_CLOSE_PATH = os.path.join(DATA_DIR, "manual", "kq150_futures_close.csv")
+FUT_PAGE_URL = "https://markets.hankyung.com/indices/kosdaq-future"
+
+
+def scrape_futures_close():
+    """한경 코스닥150 선물 공개 페이지(근월물)에서 '장마감' 종가를 읽는다(2026-12-15 사용자 "ETF로 하지 말고 선물로").
+    반환 (date 'YYYY-MM-DD', close, prev_close, contract) 또는 None(장중·읽기 실패).
+    한경 일별 API(/api/v2/future/...)는 자동 접근을 막아 두어서 쓰지 않고, 페이지에 찍힌 값만 쓴다."""
+    import re
+    try:
+        r = requests.get(FUT_PAGE_URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+        r.raise_for_status()
+        h = r.text
+        m = re.search(r'class="stock-data (up|down|same|)[^"]*"[^>]*><p class="price"[^>]*>\s*([\d,\.]+)\s*</p>\s*'
+                      r'<p class="quot"[^>]*><span class="stock-point"[^>]*>\s*([\d,\.]+)\s*</span>', h)
+        t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", re.sub(r"<script.*?</script>", " ", h, flags=re.S)))
+        st = re.search(r"(\d{2})월물 결제일 [\d\.]+ (\d{4})\.(\d{2})\.(\d{2}) (장마감|장중|장전)", t)
+        if not m or not st or st.group(5) != "장마감":
+            return None
+        close = float(m.group(2).replace(",", ""))
+        chg = float(m.group(3).replace(",", "")) * (-1 if m.group(1) == "down" else 1)
+        return f"{st.group(2)}-{st.group(3)}-{st.group(4)}", close, round(close - chg, 2), f"{st.group(1)}월물"
+    except Exception as e:  # noqa: BLE001
+        print(f"  경고: 한경 코스닥150 선물 페이지 읽기 실패 - {e}")
+        return None
+
+
+def load_futures_closes(update=True):
+    """실제 선물 종가 기록(kq150_futures_close.csv: date, close, prev, contract). update=True면 한경 페이지 장마감 값을 덧붙인다."""
+    cols = ["date", "close", "prev", "contract"]
+    df = pd.read_csv(FUT_CLOSE_PATH, dtype={"contract": str}) if os.path.exists(FUT_CLOSE_PATH) else pd.DataFrame(columns=cols)
+    if update:
+        got = scrape_futures_close()
+        if got and got[0] not in set(df["date"].astype(str)):
+            df = pd.concat([df, pd.DataFrame([dict(zip(cols, got))])], ignore_index=True).sort_values("date")
+            df.to_csv(FUT_CLOSE_PATH, index=False, encoding="utf-8")
+            print(f"  코스닥150 선물 실제 종가 기록: {got[0]} {got[1]:.2f}(전일 {got[2]:.2f}, {got[3]})")
+    df["date"] = pd.to_datetime(df["date"])
+    return df
+
+
 def fetch_futures_history():
-    """기준일 실제 선물 종가에서 시작해 251340 등락률(부호 반대)로 이어 붙인 코스닥150 선물 일별 종가."""
+    """코스닥150 선물 일별 종가(연속). 실제 종가(한경 페이지 기록)가 있는 날은 그 값,
+    없는 날만 KODEX 코스닥150선물인버스(251340) 등락률을 뒤집어 메움.
+    - 실제 종가의 '전일 종가'가 우리 전날 값과 0.3% 넘게 다르면 월물이 바뀐 것(롤오버)으로 보고
+      그날은 실제 등락률(종가/전일)로 이어 붙인다(월물 간 가격 차이가 손익으로 잡히지 않게).
+    - 전일 값 없이 종가만 있는 날은 그 종가로 바로 맞춘다(앞서 대리값으로 쌓인 오차를 그날 정리)."""
     if not os.path.exists(FUT_ANCHOR_PATH):
         return pd.DataFrame(columns=["date", "close"])
     a = pd.read_csv(FUT_ANCHOR_PATH, parse_dates=["date"]).sort_values("date")
     if a.empty:
         return pd.DataFrame(columns=["date", "close"])
     d0, p0 = a["date"].iloc[0], float(a["price"].iloc[0])
+    act = load_futures_closes().set_index("date")
     inv = fetch_price_history(FUT_PROXY_CODE).sort_values("date").set_index("date")["close"]
-    inv = inv[inv.index >= d0]
-    if inv.empty or inv.index[0] != d0:
+    days = sorted(set(inv.index[inv.index >= d0]) | set(act.index[act.index >= d0]))
+    if not days or days[0] != d0:
         return pd.DataFrame(columns=["date", "close"])
     px = [p0]
-    for r in (inv / inv.shift(1) - 1).iloc[1:]:
-        px.append(px[-1] * (1 - r))
-    return pd.DataFrame({"date": inv.index, "close": [round(x, 2) for x in px]})
+    for prev_d, d in zip(days[:-1], days[1:]):
+        last = px[-1]
+        if d in act.index:
+            c, pv = float(act.at[d, "close"]), act.at[d, "prev"]
+            if pd.isna(pv) or abs(float(pv) / last - 1) <= 0.003:
+                px.append(c)
+            else:
+                px.append(last * c / float(pv))
+        elif d in inv.index and prev_d in inv.index:
+            px.append(last * (1 - (inv[d] / inv[prev_d] - 1)))
+        else:
+            px.append(last)
+    return pd.DataFrame({"date": days, "close": [round(x, 2) for x in px]})
 
 
 def fetch_price_history(code, count=3650):
