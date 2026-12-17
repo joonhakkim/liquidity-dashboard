@@ -246,6 +246,7 @@ function sectorsOf(R, Mk) {
   return Object.entries(by).filter(([s]) => s !== '미분류').map(([s, rs]) => {
     const a = agg(rs), i = W-1;
     return {s, rs, a, kind: a.kind[i], prev: a.kind[i-1], run: runLen(a.kind), n: a.n[i], up: a.up[i], fl: a.fl[i], dn: a.dn[i], net: a.net[i],
+            d2: a.net[i]!=null && a.net[i-2]!=null ? a.net[i] - a.net[i-2] : null,
             d4: a.net[i]!=null && a.net[i-4]!=null ? a.net[i] - a.net[i-4] : null, rel: a.net[i]!=null && Mk.net[i]!=null ? a.net[i] - Mk.net[i] : null,
             fail: rs.filter(r => r.L[W-1]==='d' && r.pb!=null && r.pb>=50).length, rbn: rs.filter(r => r.L[W-1]==='r').length};
   }).filter(x => x.n > 0);
@@ -254,8 +255,8 @@ function render() {
   const mkt = $('mkt').value, minCap = +$('cap').value;
   const R = D.rows.filter(r => (!mkt || r.m===mkt) && (minCap<=0 || (r.cap!=null && r.cap>=minCap)));
   M = agg(R);
-  const i = W-1, md4 = M.net[i] - M.net[i-4];
-  $('mktline').innerHTML = `<b>필터 안 전체 ${M.n[i].toLocaleString()}종목</b>(양쪽 합) · 상승 ${M.up[i].toFixed(0)}% · 완만 ${M.fl[i].toFixed(0)}% · 하락 ${M.dn[i].toFixed(0)}% · 순 ${pc(M.net[i])}%p (4주 변화 ${pc(md4)}%p) · 시장 전체 분류 <span class="tag ${K[M.kind[i]][1]}">${K[M.kind[i]][0]}</span> · 기준일 ${D.asof} · '시장 대비'는 양쪽 모두 이 전체 값 기준`;
+  const i = W-1, md2 = M.net[i] - M.net[i-2], md4 = M.net[i] - M.net[i-4];
+  $('mktline').innerHTML = `<b>필터 안 전체 ${M.n[i].toLocaleString()}종목</b>(양쪽 합) · 상승 ${M.up[i].toFixed(0)}% · 완만 ${M.fl[i].toFixed(0)}% · 하락 ${M.dn[i].toFixed(0)}% · 순 ${pc(M.net[i])}%p (2주 변화 ${pc(md2)}%p · 4주 변화 ${pc(md4)}%p) · 시장 전체 분류 <span class="tag ${K[M.kind[i]][1]}">${K[M.kind[i]][0]}</span> · 기준일 ${D.asof} · '시장 대비'는 양쪽 모두 이 전체 값 기준`;
   ['U','N'].forEach(h => { const Rh = R.filter(r => r.u === (h==='U' ? 1 : 0));
     HS[h].S = sectorsOf(Rh, M); $('cnt'+h).textContent = `· ${Rh.filter(r => r.L[W-1] !== '-').length.toLocaleString()}종목`; renderHalf(h); });
 }
@@ -272,7 +273,7 @@ function renderHalf(h) {
     if (sk==='s') return a.s.localeCompare(b.s,'ko') * st.sortDir;
     let x = a[sk], y = b[sk]; if (sk==='kind') { x = ko[x]; y = ko[y]; }
     if (x==null && y==null) return 0; if (x==null) return 1; if (y==null) return -1; return (x - y) * st.sortDir; });
-  const COLS = [['s','섹터'],['kind','분류'],['run','지속(주)'],['n','종목'],['up','상승·완만·하락%'],['net','순'],['d4','4주 변화'],['rel','시장 대비'],['rbn','종목 반등'],['fail','반등 주의'],['sp','순 26주(점선=시장)']];
+  const COLS = [['s','섹터'],['kind','분류'],['run','지속(주)'],['n','종목'],['up','상승·완만·하락%'],['net','순'],['d2','2주 변화'],['d4','4주 변화'],['rel','시장 대비'],['rbn','종목 반등'],['fail','반등 주의'],['sp','순 26주(점선=시장)']];
   let t = '<tr>' + COLS.map(([k,l]) => `<th data-k="${k}" class="${k===sk?'sorted':''}">${l}${k===sk?(st.sortDir<0?' ▼':' ▲'):''}</th>`).join('') + '</tr>';
   L.forEach(x => {
     const kk = K[x.kind], p = K[x.prev] || K.na;
@@ -280,7 +281,7 @@ function renderHalf(h) {
       <td><span class="tag ${kk[1]}">${kk[0]}</span>${x.prev!==x.kind && x.kind!=='na' ? `<span class="b3n">지난주 ${p[0]}</span>` : ''}</td>
       <td>${x.kind==='na'?'-':x.run}</td><td>${x.n}</td>
       <td><span class="bar3"><i style="width:${x.up}%;background:#e03131"></i><i style="width:${x.fl}%;background:#495057"></i><i style="width:${x.dn}%;background:#1c7ed6"></i></span><span class="b3n">${f0(x.up)} · ${f0(x.fl)} · ${f0(x.dn)}</span></td>
-      <td>${pc(x.net)}</td><td>${pc(x.d4)}</td><td>${pc(x.rel)}</td><td>${x.rbn||'<span class="sub">-</span>'}</td><td>${x.fail||'<span class="sub">-</span>'}</td><td>${spark(x.a.net, M.net)}</td></tr>`;
+      <td>${pc(x.net)}</td><td>${pc(x.d2)}</td><td>${pc(x.d4)}</td><td>${pc(x.rel)}</td><td>${x.rbn||'<span class="sub">-</span>'}</td><td>${x.fail||'<span class="sub">-</span>'}</td><td>${spark(x.a.net, M.net)}</td></tr>`;
     if (st.openS === x.s) t += `<tr class="detail"><td colspan="${COLS.length}">${detail(x, h)}</td></tr>`;
   });
   $('tbl_'+h).innerHTML = t;
