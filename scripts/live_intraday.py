@@ -49,7 +49,7 @@ def fetch_snapshot():
                 break
             for x in st:
                 rows.append({"code": x.get("itemCode"), "name": x.get("stockName"), "ret": num(x.get("fluctuationsRatio")) / 100,
-                             "cap": num(x.get("marketValue")), "market": mk})
+                             "cap": num(x.get("marketValue")), "market": mk, "price": num(x.get("closePrice"))})
                 ts = max(ts or "", x.get("localTradedAt") or "") or None   # 가장 최근 체결 시각(거래 없는 종목은 옛 시각이라 마지막 값이 아니라 최댓값)
             time.sleep(0.1)
     idx = {}
@@ -176,6 +176,11 @@ def opband_live(snap):
 
 def build():
     snap, idx, ts = fetch_snapshot()
+    try:   # 희망가 괴리율 페이지 현재가(2시간마다, 2026-12-17) - 실패해도 장중 갱신은 계속
+        import live_gap_prices
+        live_gap_prices.update(snap, ts)
+    except Exception as e:  # noqa: BLE001
+        print(f"괴리율 현재가 갱신 실패: {e}")
     base = pd.read_pickle(bmp.LIVE_BASE_PATH)
     daily = pd.read_csv(DAILY_PATH, parse_dates=["date"], index_col="date")
     daily = daily.loc[:base["asof"]]

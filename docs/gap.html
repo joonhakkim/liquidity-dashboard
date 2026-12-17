@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>희망가 괴리율</title>
+<style>
+  body { font-family: -apple-system, "Malgun Gothic", sans-serif; background:#0f1115; color:#e6e6e6; margin:0; padding:24px; }
+  .wrap { max-width:1100px; margin:0 auto; }
+  a.back { color:#4dabf7; font-size:13px; text-decoration:none; }
+  h1 { font-size:20px; margin:8px 0 4px 0; }
+  .updated { color:#9aa0a6; font-size:13px; margin-bottom:14px; line-height:1.6; }
+  .updated b { color:#e6e6e6; font-weight:normal; }
+  .cards { display:grid; grid-template-columns:repeat(5, 1fr); gap:10px; margin-bottom:14px; }
+  .card { background:#12151b; border:1px solid #23262e; border-radius:10px; padding:10px 12px; cursor:pointer; font:inherit; color:inherit; text-align:left; }
+  .card:hover { border-color:#3a404c; } .card.active { border-color:#4dabf7; }
+  .card .l { font-size:12px; color:#9aa0a6; } .card .v { font-size:20px; margin-top:2px; }
+  .ctl { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px; }
+  .ctl input, .ctl select, .ctl button { background:#12151b; color:#e6e6e6; border:1px solid #2a2e37; border-radius:6px; padding:7px 10px; font-family:inherit; font-size:13px; }
+  .ctl button { cursor:pointer; } .ctl button:hover:not(:disabled) { background:#1a1f28; } .ctl button:disabled { color:#5a606b; cursor:default; }
+  .ctl .sp { flex:1; }
+  .msg { font-size:12px; color:#8ce99a; min-height:18px; margin-bottom:4px; }
+  .box { background:#12151b; border:1px solid #23262e; border-radius:12px; padding:6px 10px; margin-bottom:16px; overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; font-size:13px; font-variant-numeric:tabular-nums; }
+  th, td { padding:6px 9px; border-bottom:1px solid #23262e; text-align:right; white-space:nowrap; }
+  th:nth-child(2), td:nth-child(2), th:nth-child(3), td:nth-child(3) { text-align:left; }
+  th { color:#9aa0a6; font-weight:normal; cursor:pointer; font-size:12px; } th.sorted { color:#4dabf7; }
+  tr.hit td { background:#14231a; }
+  tbody tr:hover td { background:#1a1f28; }
+  .pos { color:#ff8787; } .neg { color:#74a7ff; } .sub { color:#8a9099; }
+  td input { width:92px; text-align:right; background:#0f1115; color:#e6e6e6; border:1px solid #2a2e37; border-radius:6px; padding:5px 7px; font:inherit; }
+  td input:focus { outline:none; border-color:#4dabf7; } td input.ed { border-color:#ffa94d; color:#ffd8a8; } td input.bad { border-color:#ff6b6b; }
+  .rs { background:none; border:0; color:#ffa94d; cursor:pointer; font-size:13px; padding:2px 4px; width:22px; } .rs.off { visibility:hidden; }
+  .bar { display:inline-block; width:70px; height:6px; background:#23262e; border-radius:3px; margin-right:8px; vertical-align:middle; overflow:hidden; } .bar i { display:block; height:6px; background:#748ffc; }
+  .mo { display:none; } .msg.err { color:#ff8787; }
+  .tag { display:inline-block; padding:1px 8px; border-radius:999px; font-size:11px; background:#2b8a3e; color:#fff; margin-right:6px; }
+  .note { font-size:12px; color:#9aa0a6; line-height:1.8; background:#12151b; border:1px solid #23262e; border-radius:12px; padding:12px 16px; }
+  @media (max-width: 720px) { body { padding:12px; } .cards { grid-template-columns:repeat(2, 1fr); } .ctl .sp { display:none; } th, td { padding:6px 3px; } .box { padding:6px; } .bar { display:none; } td input { width:70px; font-size:16px; padding:5px 4px; } .rs { width:18px; padding:2px 0; }
+    th:nth-child(1), td:nth-child(1):not([colspan]), th:nth-child(2), td:nth-child(2), th:nth-child(5), td:nth-child(5), th:nth-child(7), td:nth-child(7), th:nth-child(8), td:nth-child(8) { display:none; } .mo { display:inline; } }
+</style>
+</head>
+<body><div class="wrap">
+<a class="back" href="index.html">&larr; 홈</a>
+<h1>희망가 괴리율</h1>
+<div class="updated">현재가 <b id="pts"></b> · 거래일 09·11·13·15시와 장 마감 뒤, 저녁 8시 이후에 자동 갱신 · 종목·성장률 2026-12-17 기준</div>
+
+<div class="cards" id="cards"></div>
+<div class="ctl">
+  <input id="q" type="search" placeholder="종목명 검색" aria-label="종목명 검색">
+  <select id="sec" aria-label="섹터"></select>
+  <span class="sp"></span>
+  <button id="copy">수정한 희망가 복사</button>
+  <button id="csv">CSV 내려받기</button>
+  <button id="reset">수정 전부 되돌리기</button>
+</div>
+<div class="msg" id="msg" role="status"></div>
+<div class="box"><table><thead><tr id="hd"></tr></thead><tbody id="tb"></tbody></table></div>
+
+<div class="note">
+  <b>괴리율</b> = (현재가 − 희망가) ÷ 현재가. 현재가에서 이만큼 내려오면 희망가이고, 0% 이하면 이미 희망가에 도달한 것입니다.<br>
+  <b>희망가 수정</b>: 칸을 눌러 숫자를 바꾸고 Enter를 누르면 괴리율이 바로 다시 계산됩니다. 수정한 칸은 주황색이고 ↺를 누르면 원래 값으로 돌아갑니다.<br>
+  수정한 값은 <b>이 브라우저에만</b> 저장됩니다. 다른 PC·휴대폰이나 다른 사람 화면에는 보이지 않습니다.<br>
+  <b>27년·28년</b>은 영업이익 추정치의 전년 대비 성장률입니다. 순위 번호는 원본 엑셀 그대로라 중간에 빠진 번호가 있습니다.<span class="mo"> 휴대폰 화면에서는 순위·섹터·등락률·성장률 열을 숨깁니다(가로로 돌리거나 PC에서 보세요).</span>
+</div>
+</div>
+<script>
+const ROWS = [{"r":2,"s":"통신장비","n":"오이솔루션","c":"138080","t":19000.0,"a":22.51,"b":1.59},{"r":3,"s":"로봇","n":"한국피아이엠","c":"448900","t":54000.0,"a":2.56,"b":11.08},{"r":5,"s":"전력기기","n":"비나텍","c":"126340","t":85000.0,"a":12.45,"b":0.48},{"r":7,"s":"반도체 장비","n":"인텍플러스","c":"064290","t":37000.0,"a":7.59,"b":0.32},{"r":9,"s":"이차전지","n":"DI동일","c":"001530","t":22000.0,"a":3.68,"b":0.96},{"r":10,"s":"이차전지","n":"코스모신소재","c":"005070","t":30000.0,"a":3.22,"b":1.05},{"r":12,"s":"제약바이오","n":"지씨지놈","c":"340450","t":8500.0,"a":1.17,"b":2.82},{"r":14,"s":"우주","n":"알멕","c":"354320","t":41000.0,"a":4.58,"b":0.35},{"r":16,"s":"MLCC/기판","n":"아모텍","c":"052710","t":10000.0,"a":3.67,"b":0.57},{"r":17,"s":"통신장비","n":"성호전자","c":"043260","t":16000.0,"a":1.73,"b":1.61},{"r":18,"s":"이차전지","n":"삼아알미늄","c":"006110","t":32000.0,"a":3.35,"b":0.64},{"r":19,"s":"우주","n":"스피어","c":"347700","t":22000.0,"a":2.8,"b":0.76},{"r":21,"s":"반도체 장비","n":"에프에스티","c":"036810","t":20000.0,"a":3.09,"b":0.29},{"r":22,"s":"이차전지","n":"LG에너지솔루션","c":"373220","t":300000.0,"a":2.17,"b":0.61},{"r":26,"s":"이차전지","n":"삼성SDI","c":"006400","t":420000.0,"a":1.49,"b":0.7},{"r":27,"s":"반도체 장비","n":"엑시콘","c":"092870","t":45000.0,"a":1.97,"b":0.41},{"r":28,"s":"반도체 소부장","n":"아스플로","c":"159010","t":25000.0,"a":1.96,"b":0.43},{"r":29,"s":"반도체 장비","n":"예스티","c":"122640","t":24000.0,"a":1.56,"b":0.62},{"r":30,"s":"반도체 장비","n":"기가비스","c":"420770","t":62000.0,"a":3.09,"b":0.0},{"r":32,"s":"통신장비","n":"대한광통신","c":"010170","t":12000.0,"a":1.39,"b":0.64},{"r":33,"s":"후공정/테스트","n":"두산테스나","c":"131970","t":50000.0,"a":2.21,"b":0.21},{"r":36,"s":"항공","n":"대한항공","c":"003490","t":29000.0,"a":1.87,"b":0.26},{"r":38,"s":"전력기기","n":"PS일렉트로닉스","c":"332570","t":6000.0,"a":1.54,"b":0.34},{"r":42,"s":"제약바이오","n":"한올바이오파마","c":"009420","t":52000.0,"a":0.76,"b":0.91},{"r":43,"s":"제약바이오","n":"온코닉테라퓨틱스","c":"476060","t":11000.0,"a":1.0,"b":0.67},{"r":46,"s":"반도체 소부장","n":"미코","c":"059090","t":20500.0,"a":1.0,"b":0.61},{"r":49,"s":"후공정/테스트","n":"드림텍","c":"192650","t":5000.0,"a":1.41,"b":0.31},{"r":50,"s":"전력기기","n":"LS마린솔루션","c":"060370","t":21300.0,"a":1.2,"b":0.44},{"r":51,"s":"소재","n":"한솔아이원스","c":"114810","t":6600.0,"a":0.83,"b":0.71},{"r":52,"s":"우주","n":"에이치브이엠","c":"295310","t":57000.0,"a":1.11,"b":0.46},{"r":53,"s":"에너지","n":"태광","c":"023160","t":20000.0,"a":1.2,"b":0.38},{"r":54,"s":"반도체 소부장","n":"오킨스전자","c":"080580","t":11000.0,"a":0.92,"b":0.57},{"r":57,"s":"반도체 장비","n":"주성엔지니어링","c":"036930","t":128000.0,"a":2.27,"b":-0.12},{"r":59,"s":"건설","n":"자이에스앤디","c":"317400","t":5400.0,"a":0.91,"b":0.45},{"r":60,"s":"전력기기","n":"지엔씨에너지","c":"119850","t":25000.0,"a":0.95,"b":0.43},{"r":63,"s":"이차전지","n":"나노신소재","c":"121600","t":60000.0,"a":0.48,"b":0.8},{"r":65,"s":"전력기기","n":"가온전선","c":"000500","t":205000.0,"a":0.75,"b":0.49},{"r":67,"s":"IT SW","n":"라온시큐어","c":"042510","t":15000.0,"a":0.94,"b":0.34},{"r":71,"s":"우주","n":"인텔리안테크","c":"189300","t":43500.0,"a":0.64,"b":0.52},{"r":72,"s":"MLCC/기판","n":"티엘비","c":"356860","t":38000.0,"a":0.79,"b":0.38},{"r":74,"s":"반도체 장비","n":"피에스케이홀딩스","c":"031980","t":115000.0,"a":0.78,"b":0.36},{"r":75,"s":"엔터","n":"CJ ENM","c":"035760","t":40000.0,"a":1.01,"b":0.21},{"r":77,"s":"반도체 장비","n":"와이씨","c":"232140","t":12000.0,"a":0.71,"b":0.45},{"r":79,"s":"광통신","n":"RF머트리얼즈","c":"327260","t":26000.0,"a":0.68,"b":0.42},{"r":80,"s":"우주","n":"쎄트렉아이","c":"099320","t":70000.0,"a":0.87,"b":0.26},{"r":81,"s":"휴대폰부품","n":"KH바텍","c":"060720","t":11700.0,"a":0.77,"b":0.33},{"r":83,"s":"MLCC/기판","n":"심텍","c":"222800","t":93000.0,"a":0.84,"b":0.27},{"r":85,"s":"이차전지","n":"대주전자재료","c":"078600","t":93000.0,"a":0.6,"b":0.44},{"r":88,"s":"MLCC/기판","n":"코리아써키트","c":"007810","t":68000.0,"a":0.86,"b":0.22},{"r":90,"s":"반도체 소부장","n":"티에프이","c":"425420","t":55000.0,"a":0.7,"b":0.33},{"r":92,"s":"IT SW","n":"포스코DX","c":"022100","t":20000.0,"a":0.72,"b":0.3},{"r":96,"s":"통신장비","n":"쏠리드","c":"050890","t":9000.0,"a":0.58,"b":0.4},{"r":106,"s":"로봇","n":"한라캐스트","c":"125490","t":11000.0,"a":0.69,"b":0.24},{"r":107,"s":"디스플레이","n":"선익시스템","c":"171090","t":67000.0,"a":0.85,"b":0.13},{"r":110,"s":"반도체 장비","n":"엘티씨","c":"170920","t":32000.0,"a":0.59,"b":0.3},{"r":114,"s":"MLCC/기판","n":"타이거일렉","c":"219130","t":69000.0,"a":0.54,"b":0.3},{"r":118,"s":"반도체 소부장","n":"샘씨엔에스","c":"252990","t":11600.0,"a":0.54,"b":0.29},{"r":123,"s":"IT SW","n":"NHN","c":"181710","t":60000.0,"a":0.39,"b":0.41},{"r":124,"s":"소재","n":"켐트로닉스","c":"089010","t":15000.0,"a":0.43,"b":0.37},{"r":129,"s":"건설","n":"GS건설","c":"006360","t":27000.0,"a":0.59,"b":0.19},{"r":132,"s":"엔터","n":"하이브","c":"352820","t":151000.0,"a":0.62,"b":0.17},{"r":135,"s":"반도체 장비","n":"HPSP","c":"403870","t":33000.0,"a":0.64,"b":0.15},{"r":137,"s":"통신장비","n":"LIG아큐버","c":"073490","t":34000.0,"a":0.51,"b":0.23},{"r":138,"s":"휴대폰부품","n":"엠씨넥스","c":"097520","t":14800.0,"a":0.61,"b":0.16},{"r":139,"s":"반도체 장비","n":"네오셈","c":"253590","t":11000.0,"a":0.37,"b":0.35},{"r":141,"s":"반도체 장비","n":"유니셈","c":"036200","t":7500.0,"a":0.56,"b":0.18},{"r":143,"s":"반도체 소부장","n":"ISC","c":"095340","t":100000.0,"a":0.47,"b":0.25},{"r":144,"s":"휴대폰부품","n":"디케이티","c":"290550","t":24000.0,"a":0.55,"b":0.17},{"r":145,"s":"반도체 소부장","n":"티씨케이","c":"064760","t":130000.0,"a":0.41,"b":0.29},{"r":149,"s":"후공정/테스트","n":"네패스","c":"033640","t":15600.0,"a":0.41,"b":0.28},{"r":151,"s":"소재","n":"원익머트리얼즈","c":"104830","t":29000.0,"a":0.34,"b":0.35},{"r":153,"s":"이차전지","n":"포스코퓨처엠","c":"003670","t":174000.0,"a":0.17,"b":0.54},{"r":156,"s":"전력기기","n":"산일전기","c":"062040","t":120000.0,"a":0.38,"b":0.3},{"r":158,"s":"통신장비","n":"RFHIc","c":"218410","t":57000.0,"a":0.44,"b":0.22},{"r":161,"s":"엔터","n":"노머스","c":"473980","t":11000.0,"a":0.49,"b":0.17},{"r":171,"s":"건설","n":"금호건설","c":"002990","t":8500.0,"a":0.41,"b":0.2},{"r":172,"s":"반도체 장비","n":"이오테크닉스","c":"039030","t":260000.0,"a":0.51,"b":0.12},{"r":173,"s":"방산","n":"한화시스템","c":"272210","t":49000.0,"a":0.45,"b":0.18},{"r":174,"s":"MLCC/기판","n":"해성디에스","c":"195870","t":36000.0,"a":0.45,"b":0.18},{"r":185,"s":"소재","n":"솔브레인","c":"357780","t":210000.0,"a":0.3,"b":0.26},{"r":193,"s":"이차전지","n":"이수스페셜티케미컬","c":"457190","t":73000.0,"a":0.06,"b":0.5},{"r":194,"s":"지주","n":"LG","c":"003550","t":85000.0,"a":0.37,"b":0.16},{"r":195,"s":"항공","n":"제주항공","c":"089590","t":6500.0,"a":0.42,"b":0.13},{"r":197,"s":"제약바이오","n":"SK바이오팜","c":"326030","t":70300.0,"a":0.25,"b":0.27}];
+let PX = {"ts":"2026-12-17T18:06:26+09:00","built":"2026-12-17 18:06","px":{"138080":[26850.0,3.87],"448900":[92700.0,-9.82],"126340":[109000.0,4.61],"064290":[44600.0,6.32],"001530":[25550.0,1.39],"005070":[35800.0,-0.97],"340450":[12110.0,3.86],"354320":[53000.0,0.0],"052710":[13510.0,6.13],"043260":[18220.0,-1.51],"006110":[58200.0,2.11],"347700":[26850.0,2.87],"036810":[28400.0,7.37],"373220":[359000.0,-0.14],"006400":[478000.0,-1.54],"092870":[71400.0,12.26],"159010":[27050.0,0.93],"122640":[30600.0,19.3],"420770":[92700.0,5.7],"010170":[15060.0,-0.46],"131970":[70400.0,5.07],"003490":[29800.0,-2.61],"332570":[8200.0,-0.36],"009420":[61900.0,0.49],"476060":[12610.0,-1.1],"059090":[25300.0,18.5],"192650":[6410.0,3.39],"060370":[23500.0,3.98],"114810":[8570.0,4.13],"295310":[73200.0,3.1],"023160":[24750.0,1.64],"080580":[15070.0,5.75],"036930":[154200.0,3.21],"317400":[6940.0,5.47],"119850":[30700.0,1.49],"121600":[82600.0,-0.12],"000500":[240500.0,2.12],"042510":[28100.0,16.36],"189300":[60800.0,0.16],"356860":[45650.0,2.93],"031980":[139800.0,6.31],"035760":[42300.0,-0.82],"232140":[17120.0,8.08],"327260":[34500.0,6.48],"099320":[95300.0,-0.83],"060720":[16170.0,3.59],"222800":[110600.0,5.64],"078600":[110600.0,-1.25],"007810":[77600.0,3.19],"425420":[60000.0,2.39],"022100":[24450.0,1.03],"050890":[10120.0,1.81],"125490":[14290.0,-3.9],"171090":[72800.0,-3.7],"170920":[40950.0,3.41],"219130":[73100.0,-1.48],"252990":[13310.0,2.94],"181710":[67900.0,9.87],"089010":[19760.0,0.82],"006360":[29500.0,1.37],"352820":[172600.0,-3.03],"403870":[43700.0,4.42],"073490":[47000.0,7.31],"097520":[17510.0,0.92],"253590":[13790.0,10.14],"036200":[8880.0,2.54],"095340":[120300.0,5.25],"290550":[29500.0,1.9],"064760":[184600.0,8.14],"033640":[18820.0,4.32],"104830":[33400.0,3.25],"003670":[184600.0,-0.54],"062040":[141400.0,7.45],"218410":[80300.0,1.65],"473980":[12480.0,-0.95],"002990":[10330.0,-1.24],"039030":[317500.0,6.54],"272210":[65800.0,-3.52],"195870":[48400.0,3.42],"357780":[243500.0,2.1],"457190":[89700.0,0.56],"003550":[102400.0,3.33],"089590":[10430.0,-2.16],"326030":[85800.0,0.47]}};
+const KEY = 'gap_targets_v1';
+const $ = id => document.getElementById(id);
+let ED = {};
+try { ED = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { ED = {}; }
+ROWS.forEach(r => { if (ED[r.c] === r.t) delete ED[r.c]; });
+let sk = 'r', sd = 1, bk = '';
+const won = v => v == null ? '-' : Math.round(v).toLocaleString();
+const tgt = r => ED[r.c] != null ? ED[r.c] : r.t;
+const price = r => PX.px[r.c] ? PX.px[r.c][0] : null;
+const ret = r => PX.px[r.c] ? PX.px[r.c][1] : null;
+const gap = r => { const p = price(r); return p ? (p - tgt(r)) / p * 100 : null; };
+const BK = [['', '전체', () => true], ['h', '희망가 도달', g => g != null && g <= 0], ['a', '10% 이내', g => g > 0 && g <= 10], ['b', '10~20%', g => g > 10 && g <= 20], ['c', '20% 초과', g => g > 20]];
+const COLS = [['r','순위'],['s','섹터'],['n','기업명'],['p','현재가'],['d','등락률'],['t','희망가'],['a','27년'],['b','28년'],['g','괴리율']];
+const val = {r:r=>r.r, s:r=>r.s, n:r=>r.n, p:price, d:ret, t:tgt, a:r=>r.a, b:r=>r.b, g:gap};
+const sign = v => v == null ? '<span class="sub">-</span>' : `<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${v.toFixed(2)}%</span>`;
+const gr = v => `<span class="${v<0?'neg':''}">${Math.round(v*100).toLocaleString()}%</span>`;
+const gapHtml = g => g == null ? '-' : (g <= 0 ? '<span class="tag">도달</span>' : `<span class="bar"><i style="width:${Math.min(100, g*2)}%"></i></span>`) + g.toFixed(1) + '%';
+function save() { try { localStorage.setItem(KEY, JSON.stringify(ED)); return true; } catch (e) { $('msg').textContent = '이 브라우저에서는 저장이 막혀 있어 새로고침하면 수정이 사라집니다'; return false; } }
+function cards() {
+  $('cards').innerHTML = BK.map(([k,l,f]) => `<button class="card ${bk===k?'active':''}" data-k="${k}"><div class="l">${l}</div><div class="v">${ROWS.filter(r => f(gap(r))).length}</div></button>`).join('');
+  document.querySelectorAll('.card').forEach(e => e.onclick = () => { bk = e.dataset.k; render(); });
+  const n = Object.keys(ED).length;
+  $('copy').disabled = $('reset').disabled = !n; $('copy').textContent = n ? `수정한 희망가 복사 (${n})` : '수정한 희망가 복사';
+  $('pts').textContent = PX.built;
+}
+function list() {
+  const q = $('q').value.trim().toLowerCase(), s = $('sec').value, f = BK.find(b => b[0] === bk)[2];
+  return ROWS.filter(r => (!q || r.n.toLowerCase().includes(q)) && (!s || r.s === s) && f(gap(r))).sort((x, y) => {
+    const a = val[sk](x), b = val[sk](y); if (a == null) return 1; if (b == null) return -1;
+    return (typeof a === 'string' ? a.localeCompare(b, 'ko') : a - b) * sd || x.r - y.r; });
+}
+function render() {
+  cards();
+  $('hd').innerHTML = COLS.map(([k,l]) => `<th data-k="${k}" class="${k===sk?'sorted':''}">${l}${k===sk?(sd>0?' ▲':' ▼'):''}</th>`).join('');
+  document.querySelectorAll('#hd th').forEach(t => t.onclick = () => { const k = t.dataset.k; if (k === sk) sd = -sd; else { sk = k; sd = (k==='a'||k==='b'||k==='d'||k==='p') ? -1 : 1; } render(); });
+  const L = list();
+  $('tb').innerHTML = L.map(r => { const g = gap(r);
+    return `<tr data-c="${r.c}" class="${g!=null&&g<=0?'hit':''}"><td class="sub">${r.r}</td><td class="sub">${r.s}</td><td><b>${r.n}</b></td><td>${won(price(r))}</td><td>${sign(ret(r))}</td>
+      <td><button class="rs ${ED[r.c]!=null?'':'off'}" title="원래 값 ${won(r.t)}으로" aria-label="${r.n} 희망가 되돌리기">↺</button><input inputmode="numeric" class="${ED[r.c]!=null?'ed':''}" value="${won(tgt(r))}" aria-label="${r.n} 희망가"></td>
+      <td>${gr(r.a)}</td><td>${gr(r.b)}</td><td class="g">${gapHtml(g)}</td></tr>`; }).join('') || '<tr><td colspan="9" class="sub" style="text-align:center;padding:20px">조건에 맞는 종목이 없습니다</td></tr>';
+}
+// 수정한 줄만 바꾼다(입력 중에 줄 순서가 바뀌지 않게, 다시 정렬은 제목을 누를 때)
+function paint(tr, r) {
+  const g = gap(r), e = ED[r.c] != null, i = tr.querySelector('input');
+  i.value = won(tgt(r)); i.className = e ? 'ed' : ''; tr.querySelector('.rs').classList.toggle('off', !e);
+  tr.querySelector('.g').innerHTML = gapHtml(g); tr.classList.toggle('hit', g != null && g <= 0); cards();
+}
+const rowOf = el => { const tr = el.closest('tr'); return [tr, ROWS.find(r => r.c === tr.dataset.c)]; };
+$('tb').addEventListener('change', e => { if (e.target.tagName !== 'INPUT') return;
+  const [tr, r] = rowOf(e.target), v = Number(e.target.value.replace(/[,\s원]/g, ''));
+  if (!(v > 0) || !isFinite(v)) { e.target.classList.add('bad'); $('msg').className = 'msg err'; $('msg').textContent = `${r.n}: 0보다 큰 숫자를 넣어 주세요`; return; }
+  $('msg').className = 'msg'; $('msg').textContent = '';
+  if (v === r.t) delete ED[r.c]; else ED[r.c] = v;
+  if (save()) $('msg').textContent = `${r.n} 희망가 ${won(v)}원 저장됨`;
+  paint(tr, r); });
+$('tb').addEventListener('keydown', e => { if (e.target.tagName === 'INPUT' && e.key === 'Enter') e.target.blur(); });
+$('tb').addEventListener('focusin', e => { if (e.target.tagName === 'INPUT') e.target.select(); });
+$('tb').addEventListener('click', e => { if (!e.target.classList.contains('rs')) return; const [tr, r] = rowOf(e.target); delete ED[r.c]; save(); $('msg').textContent = `${r.n} 희망가를 ${won(r.t)}원으로 되돌림`; paint(tr, r); });
+$('copy').onclick = () => { const t = ROWS.filter(r => ED[r.c] != null).map(r => `${r.n}\t${won(r.t)} → ${won(ED[r.c])}`).join('\n');
+  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => $('msg').textContent = '수정한 희망가를 복사했습니다').catch(() => prompt('아래 내용을 복사하세요', t)); };
+$('csv').onclick = () => { const L = list(), q = v => `"${String(v).replace(/"/g, '""')}"`;
+  const t = '\ufeff' + [['순위','섹터','기업명','종목코드','현재가','희망가','27년','28년','괴리율(%)'], ...L.map(r => [r.r, q(r.s), q(r.n), `="${r.c}"`, price(r) ?? '', tgt(r), r.a, r.b, gap(r) == null ? '' : gap(r).toFixed(2)])].map(x => x.join(',')).join('\r\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([t], {type:'text/csv'})); a.download = `희망가_괴리율_${PX.built.slice(0,10)}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
+$('reset').onclick = () => { if (!confirm(`수정한 희망가 ${Object.keys(ED).length}개를 모두 원래 값으로 되돌릴까요?`)) return; ED = {}; save(); $('msg').textContent = '모두 원래 값으로 되돌렸습니다'; render(); };
+$('sec').innerHTML = '<option value="">전체 섹터</option>' + [...new Set(ROWS.map(r => r.s))].sort((a,b) => a.localeCompare(b,'ko')).map(s => `<option>${s}</option>`).join('');
+$('q').oninput = $('sec').onchange = render;
+function load() { fetch(`live/gap_prices.json?t=${Date.now()}`).then(x => x.ok ? x.json() : Promise.reject()).then(j => {
+  if (!j.px || j.built <= PX.built) return; PX = j;
+  if (document.activeElement && document.activeElement.closest('#tb')) { const a = document.activeElement; a.addEventListener('blur', () => setTimeout(render), {once:true}); cards(); } else render(); }).catch(() => {}); }
+render(); load(); setInterval(load, 10 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+</script>
+</body>
+</html>
