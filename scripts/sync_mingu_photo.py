@@ -1,5 +1,5 @@
 """
-민구MP 계좌 사진 동기화(2026-12-11 새 방식).
+민구MP 계좌 사진 동기화(2026-12-11 새 방식). 2026-12-17부터 --mp=troy_mp 로 트로이 MP도 가능(기본은 민구).
 
 예전 방식은 사진 종목의 매매기록을 첫 매수일까지 지우고 한 줄로 다시 써서, 동기화할 때마다 지난 지수가 바뀌었다.
 새 방식:
@@ -8,7 +8,7 @@
 - 평단: 사진 평단을 D 종가 뒤 평단 기준점으로 저장(data/manual/mingu_mp_avg_reset.csv) -> 현황표 평단·수익률 = 사진.
 - 보유 종목이 사진과 다르면(사진에 없는 보유 종목) 멈춘다 - 사용자 확인 후 --sell-missing으로 전량매도.
 
-사용: python scripts/sync_mingu_photo.py <사진.csv> <D:YYYY-MM-DD> [--sell-missing] [--dry]
+사용: python scripts/sync_mingu_photo.py <사진.csv> <D:YYYY-MM-DD> [--sell-missing] [--dry] [--mp=troy_mp]
 사진.csv 열: code,name,qty,price,avg,weight  (price=사진 현재가, weight=사진 전체비중%)
 """
 import os
@@ -19,7 +19,7 @@ import pandas as pd
 sys.path.insert(0, os.path.dirname(__file__))
 import process_mp_orders as pm  # noqa: E402
 
-P = pm.PORTFOLIO_BY_ID["mingu_mp"]
+P = pm.PORTFOLIO_BY_ID[next((a[5:] for a in sys.argv[1:] if a.startswith("--mp=")), "mingu_mp")]
 
 
 def main():

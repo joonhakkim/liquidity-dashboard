@@ -24,6 +24,8 @@ PORTFOLIOS = [
         "prices_path": os.path.join(DATA_DIR, "troy_mp_prices.csv"),
         "out_path": os.path.join(DOCS_DIR, "troy_mp.html"),
         "xlsx_path": os.path.join(DOWNLOADS_DIR, "troy_mp_history.xlsx"),
+        # 계좌 사진 평단 기준점(2026-12-17, 민구 MP와 같은 방식)
+        "avg_reset_path": os.path.join(DATA_DIR, "manual", "troy_mp_avg_reset.csv"),
     },
     {
         "id": "shield_mp",
