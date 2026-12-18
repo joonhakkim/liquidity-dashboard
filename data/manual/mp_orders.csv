@@ -1086,3 +1086,12 @@
 2026-12-17,mingu_mp,increase_pct,비나텍,126340,3.0,,2026-12-17T20:06:54.782183
 2026-12-17,mingu_mp,exit,한국피아이엠,448900,,,2026-12-17T20:06:54.782183
 2026-12-17,mingu_mp,new_entry_pct,한양디지텍,078350,6.0,,2026-12-17T20:06:54.782183
+2026-12-17,kosdaq_long_short_index,exit,코세스,089890,,,2026-12-18T10:29:30.210965
+2026-12-17,kosdaq_long_short_index,increase_pct,에스피지,058610,1.0,,2026-12-18T10:29:30.210965
+2026-12-17,kosdaq_long_short_index,new_entry_pct,토모큐브,475960,3.0,,2026-12-18T10:29:30.210965
+2026-12-17,kosdaq_long_short_index,exit,엔키AX,134580,,,2026-12-18T10:29:30.210965
+2026-12-17,kosdaq_long_short_index,exit,NHN KCP,060250,,,2026-12-18T10:29:30.210965
+2026-12-17,kosdaq_long_short_index,swap,원익홀딩스,030530,,피에스케이홀딩스|031980,2026-12-18T10:29:30.210965
+2026-12-17,kosdaq_long_short_index,new_entry_pct,한양디지텍,078350,3.0,,2026-12-18T10:29:30.210965
+2026-12-17,kosdaq_long_short_index,swap,선익시스템,171090,,원익IPS|240810,2026-12-18T10:29:30.210965
+2026-12-17,kosdaq_long_short_index,short_contracts,코스닥150 선물,KQ150F,36.0,,2026-12-18T10:29:30.210965
