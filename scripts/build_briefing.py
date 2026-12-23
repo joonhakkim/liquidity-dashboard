@@ -431,10 +431,14 @@ def main():
     new_strong = [nm for nm, _y, q5 in quad[1] if q5 and q5 != 1]
     new_turn = [nm for nm, _y, q5 in quad[4] if q5 == 1]
     new_weak = [nm for nm, _y, q5 in quad[3] if q5 in (1, 4)]
+    # 2026-12-24: 18개가 한꺼번에 들어와 두 줄이 되면서 1쪽이 넘쳐 3장이 됨 -> 8개까지만 쓰고 "외 N개"(전체는 2쪽 4사분면 표에 있음)
+    def _cap(names, k=8):
+        return ", ".join(names[:k]) + (f" 외 {len(names) - k}개" if len(names) > k else "")
     if new_strong:
-        bullets.append("새로 강세 지속에 들어온 섹터: " + ", ".join(new_strong))
+        bullets.append(f"새로 강세 지속에 들어온 섹터 {len(new_strong)}개: " + _cap(new_strong))
     if new_turn or new_weak:
-        bullets.append("강세에서 내려온 섹터: " + ", ".join(new_turn + new_weak))
+        dropped = new_turn + new_weak
+        bullets.append(f"강세에서 내려온 섹터 {len(dropped)}개: " + _cap(dropped))
 
     # ---------- 차트(최근 6달)
     cut = max(0, n - 126)
