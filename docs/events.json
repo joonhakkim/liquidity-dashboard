@@ -1,0 +1,21 @@
+{
+  "updated": "2026-12-23",
+  "note": "Claude 자동 수집. 날짜 미정은 YYYY-MM. id는 바뀌지 않게 유지(날짜가 확정되면 같은 id로 date만 고침).",
+  "events": [
+    {"id": "auto-us-dfars-rare-earth-magnet", "date": "2027-01-01", "end": "", "title": "미국 국방조달(DFARS) 중국산 희토류 자석 원료 단계부터 금지 시행", "cat": "미중·통상", "theme": "희토류·핵심광물 (고려아연, LS전선, 포스코인터내셔널)", "memo": "", "link": "https://n.news.naver.com/article/005/0001892628"},
+    {"id": "auto-us-s6088-session-end", "date": "2027-01-03", "end": "", "title": "미 의회 회기 종료 - 수출통제 법안(S.6088) 미서명 시 폐기 가능", "cat": "미중·통상", "theme": "반도체 장비·AI칩 대중 수출통제, 중국 맞대응(희소금속)", "memo": "12/22까지 대통령에게 넘어갔으면 서명 없이도 법 발효, 이후면 회기 종료로 폐기될 수 있음(보도 기준, 확인 필요)", "link": "https://qz.com/china-countermeasures-ai-chip-export-bill-congress-122226"},
+    {"id": "auto-asco-gu27-titles", "date": "2027-01-05", "end": "", "title": "ASCO GU 2027 초록 제목 공개", "cat": "바이오 학회", "theme": "비뇨기암(전립선·방광·신장암) 파이프라인", "memo": "", "link": "https://www.asco.org/gu"},
+    {"id": "auto-us-china-truce-expiry", "date": "2027-01-10", "end": "", "title": "미중 무역휴전 만료 (연장 기간·조건 미정)", "cat": "미중·통상", "theme": "희토류·핵심광물, 대중 수출주", "memo": "트럼프 12/10 연장 의사, 중국 상무부도 연장 입장. 결렬·축소 시 희토류 관련주 강세 가능", "link": "https://www.heraldk.com/article/2026121313050309230"},
+    {"id": "auto-kr-12th-power-plan-gov", "date": "2027-01", "end": "", "title": "제12차 전력수급기본계획 정부안 확정·국회 보고·공청회 (1월 초~중순 목표)", "cat": "전력·에너지", "theme": "원전(2040 비중 30~50% 권고), 전력망, 재생에너지, 석탄 폐지", "memo": "기후에너지환경부 장관 발언 기준, 정확한 날짜 미정", "link": "https://www.etoday.co.kr/news/view/2662158"},
+    {"id": "auto-asco-gi27-abstracts", "date": "2027-01-19", "end": "", "title": "ASCO GI 2027 초록 전문 공개", "cat": "바이오 학회", "theme": "위장관암(위·대장·간·췌장암)", "memo": "", "link": "https://www.asco.org/gi"},
+    {"id": "auto-asco-gi27", "date": "2027-01-21", "end": "2027-01-23", "title": "ASCO GI 2027 (샌프란시스코)", "cat": "바이오 학회", "theme": "위장관암", "memo": "", "link": "https://www.asco.org/gi"},
+    {"id": "auto-asco-gu27-abstracts", "date": "2027-02-09", "end": "", "title": "ASCO GU 2027 초록 공개 (미국 2/8 17시 ET = 한국 2/9 아침)", "cat": "바이오 학회", "theme": "비뇨기암", "memo": "", "link": "https://www.asco.org/gu/abstracts-presentations/policies-embargoes-exceptions"},
+    {"id": "auto-asco-gu27", "date": "2027-02-11", "end": "2027-02-13", "title": "ASCO GU 2027 (샌프란시스코)", "cat": "바이오 학회", "theme": "비뇨기암", "memo": "", "link": "https://www.asco.org/gu"},
+    {"id": "auto-adpd-2027", "date": "2027-03-16", "end": "2027-03-20", "title": "AD/PD 2027 알츠하이머·파킨슨 학회 (바르셀로나)", "cat": "바이오 학회", "theme": "치매·파킨슨 (뇌질환 파이프라인)", "memo": "", "link": "https://www.dementiaresearcher.nihr.ac.uk/event/ad-pd-conference-2027/"},
+    {"id": "auto-aan-2027", "date": "2027-05-01", "end": "2027-05-05", "title": "미국신경과학회 AAN 2027 (워싱턴DC)", "cat": "바이오 학회", "theme": "신경질환", "memo": "날짜는 대부분 출처 기준, 공식 확인 필요", "link": "https://intuitionlabs.ai/conferences"},
+    {"id": "auto-asco-am27-abstracts", "date": "2027-05", "end": "", "title": "ASCO 2027 본회의 초록 공개 (5월 말, 정확한 날짜 미정)", "cat": "바이오 학회", "theme": "항암 파이프라인 전반", "memo": "제3자 자료는 5/27이라 하나 미확인", "link": "https://www.asco.org/annual-meeting/dates-know"},
+    {"id": "auto-bio-intl-2027", "date": "2027-06-07", "end": "2027-06-10", "title": "BIO International Convention 2027 (필라델피아)", "cat": "바이오 학회", "theme": "기술이전·파트너링, 바이오시밀러·CDMO", "memo": "", "link": "https://www.bio.org/events"},
+    {"id": "auto-easl-2027", "date": "2027-06-16", "end": "2027-06-19", "title": "유럽간학회 EASL 2027 (런던)", "cat": "바이오 학회", "theme": "간질환(MASH 등)", "memo": "", "link": "https://visionlifesciences.com/insights/biotech-pharma-conferences-2027"},
+    {"id": "auto-ada-2027", "date": "2027-06-18", "end": "2027-06-21", "title": "미국당뇨병학회 ADA 2027 (워싱턴DC)", "cat": "바이오 학회", "theme": "비만·당뇨(GLP-1)", "memo": "", "link": "https://visionlifesciences.com/insights/biotech-pharma-conferences-2027"}
+  ]
+}
