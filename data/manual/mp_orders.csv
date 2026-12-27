@@ -1125,3 +1125,12 @@
 2026-12-22,troy_mp,increase_pct,테스,095610,1.0,,2026-12-23T07:50:52.085937
 2026-12-23,troy_mp,exit,레인보우로보틱스,277810,,,2026-12-23T20:06:49.361150
 2026-12-24,troy_mp,increase_pct,SFA반도체,036540,1.0,,2026-12-27T13:00:56.836722
+2026-12-22,kosdaq_long_short_index,increase_pct,RFHIC,218410,1.0,,2026-12-28T08:13:27.705691
+2026-12-22,kosdaq_long_short_index,exit,한중엔시에스,107640,,,2026-12-28T08:13:27.705691
+2026-12-22,kosdaq_long_short_index,increase_pct,노타,486990,2.0,,2026-12-28T08:13:27.705691
+2026-12-22,kosdaq_long_short_index,increase_pct,피에스케이홀딩스,031980,2.0,,2026-12-28T08:13:27.705691
+2026-12-22,kosdaq_long_short_index,exit,피에스케이,319660,,,2026-12-28T08:13:27.705691
+2026-12-22,kosdaq_long_short_index,exit,티씨케이,064760,,,2026-12-28T08:13:27.705691
+2026-12-23,kosdaq_long_short_index,exit,루닛,328130,,,2026-12-28T08:13:27.879750
+2026-12-23,kosdaq_long_short_index,exit,리브스메드,491000,,,2026-12-28T08:13:27.879750
+2026-12-23,kosdaq_long_short_index,reduce_pct,에스피지,058610,3.0,,2026-12-28T08:13:27.879750
