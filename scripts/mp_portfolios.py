@@ -97,5 +97,8 @@ PRIVATE_PORTFOLIOS = [
         "out_path": os.path.join(DOCS_DIR, "my_mp.html"),
         "xlsx_path": os.path.join(DOWNLOADS_DIR, "my_mp_history.xlsx"),
         "pw_hash": "f7c80e84aca1584a8596bbdc541ecb3c64758b7f567e4d2e1bf41433da34c7e9",
+        # 2026-12-29 리셋(이전 기록은 data/manual/archive_20261229_my_mp/) + 장중 체결: 주문은
+        # scripts/mp_order_now.py로 넣으면 그 시각 현재가로 바로 체결, 지수는 체결가~종가 차이까지 반영
+        "intraday_fill": True,
     },
 ]

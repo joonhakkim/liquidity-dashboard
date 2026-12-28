@@ -469,10 +469,18 @@ def write_trade_history_xlsx(history, xlsx_path):
         df.to_excel(writer, sheet_name="편입편출 히스토리", index=False)
 
 
-def compute_twr_index(trades, prices_wide, kospi, kosdaq):
+def compute_twr_index(trades, prices_wide, kospi, kosdaq, intraday_fill=False):
     """일별 TWR 지수(MP)와 코스피/코스닥(BM) 지수를 편입 첫날=BASE_INDEX로 리베이스해서 같이 반환.
     미투자 현금(TOTAL_CAPITAL - 누적 순매수금액)은 수익률 0%로 취급해서 v_start/v_end 양쪽에
-    똑같이 더해준다 - 그래야 "몇 %는 현금이라 안 움직인다"는 게 지수에 정확히 희석 반영된다."""
+    똑같이 더해준다 - 그래야 "몇 %는 현금이라 안 움직인다"는 게 지수에 정확히 희석 반영된다.
+
+    intraday_fill=True(2026-12-29, 마이 MP - 사용자 "오전 오후에 매매 주문을 넣으면 당시 가격으로"):
+    매매가 그날 종가가 아니라 장중가로 체결되므로, 그날 매매를 먼저 반영한 뒤 종가로 평가한다
+    (하루 수익률 = (매매 후 현금 + 매매 후 수량 x 그날 종가) / (전날 현금 + 전날 수량 x 전날 종가) - 1).
+    장중 체결가~종가 차이가 그날 수익률에 들어간다. 첫날도 10억(=BASE_INDEX)에서 출발해 첫날 종가 평가까지 반영.
+    종가 체결이면 기존 방식과 값이 같다(다른 MP는 기존 방식 그대로)."""
+    if intraday_fill:
+        return _compute_twr_index_intraday(trades, prices_wide, kospi, kosdaq)
     inception = trades["date"].min()
     common_dates = set(prices_wide.index) & set(kospi.index)
     if kosdaq is not None:
@@ -533,6 +541,61 @@ def compute_twr_index(trades, prices_wide, kospi, kosdaq):
         kosdaq_base = kosdaq.loc[dates_out[0]]
         bm_kosdaq = [kosdaq.loc[d] / kosdaq_base * BASE_INDEX for d in dates_out]
 
+    return dates_out, mp_index, bm_kospi, bm_kosdaq
+
+
+def _compute_twr_index_intraday(trades, prices_wide, kospi, kosdaq):
+    inception = trades["date"].min()
+    common_dates = set(prices_wide.index) & set(kospi.index)
+    if kosdaq is not None:
+        common_dates &= set(kosdaq.index)
+    all_dates = [d for d in sorted(common_dates) if d >= inception]
+    if not all_dates:
+        return [], [], [], []
+    codes = sorted(trades["code"].unique())
+    shares = {c: 0.0 for c in codes}
+    cash = float(TOTAL_CAPITAL)
+    trades_by_date = {d: g for d, g in trades.groupby("date")}
+
+    def apply(d):
+        nonlocal cash
+        if d in trades_by_date:
+            for _, row in trades_by_date[d].iterrows():
+                qty = row["amount"] / row["price"]
+                if row["action"] == "BUY":
+                    shares[row["code"]] += qty
+                    cash -= row["amount"]
+                else:
+                    shares[row["code"]] -= qty
+                    cash += row["amount"]
+
+    def value(d):
+        return cash + sum(shares[c] * prices_wide.at[d, c] for c in codes
+                          if shares[c] != 0 and not pd.isna(prices_wide.at[d, c]))
+
+    for d in sorted(trades_by_date):   # 첫 거래일 이전 날짜 매매(보통 없음)
+        if d < all_dates[0]:
+            apply(d)
+    v_prev = float(TOTAL_CAPITAL)   # 첫날 매매 전 = 10억 현금
+    apply(all_dates[0])
+    v_now = value(all_dates[0])
+    mp_index = [BASE_INDEX * v_now / v_prev]
+    dates_out = [all_dates[0]]
+    prev_date = all_dates[0]
+    for d in all_dates[1:]:
+        v_start = value(prev_date)
+        apply(d)
+        v_end = value(d)
+        mp_index.append(mp_index[-1] * (v_end / v_start if v_start > 0 else 1.0))
+        dates_out.append(d)
+        prev_date = d
+
+    kospi_base = kospi.loc[dates_out[0]]
+    bm_kospi = [kospi.loc[d] / kospi_base * BASE_INDEX for d in dates_out]
+    bm_kosdaq = []
+    if kosdaq is not None:
+        kosdaq_base = kosdaq.loc[dates_out[0]]
+        bm_kosdaq = [kosdaq.loc[d] / kosdaq_base * BASE_INDEX for d in dates_out]
     return dates_out, mp_index, bm_kospi, bm_kosdaq
 
 
@@ -838,7 +901,8 @@ def main(portfolio, other_portfolios):
 
     holdings, total_eval = compute_holdings_table(trades, latest_prices, prev_prices, name_map, sector_map,
                                                   avg_resets=load_avg_resets(portfolio))
-    dates_out, mp_index, bm_kospi, bm_kosdaq = compute_twr_index(trades, prices_wide, kospi, kosdaq)
+    dates_out, mp_index, bm_kospi, bm_kosdaq = compute_twr_index(trades, prices_wide, kospi, kosdaq,
+                                                                 intraday_fill=portfolio.get("intraday_fill", False))
 
     naver_sector_map = load_naver_sector_map()
     benchmark_weights = load_market_sector_weights()
