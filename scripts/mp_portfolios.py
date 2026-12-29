@@ -45,6 +45,15 @@ PORTFOLIOS = [
         # 계좌 사진 평단 기준점(2026-12-11) - build_troy_mp_page.load_avg_resets
         "avg_reset_path": os.path.join(DATA_DIR, "manual", "mingu_mp_avg_reset.csv"),
     },
+    {
+        # 2026-12-29 사용자 요청 "MP3" - 12/28 종가로 시작(12종목), 섹터는 사용자가 준 분류
+        "id": "research_mp",
+        "name": "국내리서치팀MP",
+        "trades_path": os.path.join(DATA_DIR, "manual", "research_mp_trades.csv"),
+        "prices_path": os.path.join(DATA_DIR, "research_mp_prices.csv"),
+        "out_path": os.path.join(DOCS_DIR, "research_mp.html"),
+        "xlsx_path": os.path.join(DOWNLOADS_DIR, "research_mp_history.xlsx"),
+    },
 ]
 
 # 롱숏(공매도 포함) 포트폴리오 - 롱온리(PORTFOLIOS)와 계산 방식(TWR + SHORT/COVER + NET
@@ -75,7 +84,7 @@ LONG_SHORT_PORTFOLIOS = [
 # 마지막에 두고 싶다는 요청(2026-09-01)이 있어서 PORTFOLIOS 뒤에 그냥 이어붙이지 않고 직접 나열.
 _BY_ID = {p["id"]: p for p in PORTFOLIOS + LONG_SHORT_PORTFOLIOS}
 ALL_PORTFOLIOS = [_BY_ID[i] for i in [
-    "troy_mp", "shield_mp", "kosdaq_long_short_index", "mingu_mp",
+    "troy_mp", "shield_mp", "kosdaq_long_short_index", "mingu_mp", "research_mp",
 ]]
 
 # 페이지 비밀번호(클라이언트 사이드 SHA-256 해시 - build_troy_mp_page.py 참고). 위 4개 MP는

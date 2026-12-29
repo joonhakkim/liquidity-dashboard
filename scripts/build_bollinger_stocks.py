@@ -44,7 +44,7 @@ PCT_WIN_W = 52           # 주봉 밴드폭 백분위 기간(52주)
 SPLIT_MOVE = 0.31
 OHLC_PATH = os.path.join(BASE_DIR, "data", "screening", "cache", "ohlc_daily.pkl")
 OHLC_DAYS = 260          # 봉(시가·고가·저가)은 최근 약 1년만 상세 json에 넣는다(종가는 2년)
-MP_SHORT = {"troy_mp": "트로이", "shield_mp": "쉴드", "mingu_mp": "민구"}   # 롱숏MP는 빼달라고 함(2026-12-04)
+MP_SHORT = {"troy_mp": "트로이", "shield_mp": "쉴드", "mingu_mp": "민구", "research_mp": "리서치"}   # 롱숏MP는 빼달라고 함(2026-12-04)
 
 
 def state_of(p, above, below):
