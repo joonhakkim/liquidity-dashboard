@@ -28,14 +28,6 @@ PORTFOLIOS = [
         "avg_reset_path": os.path.join(DATA_DIR, "manual", "troy_mp_avg_reset.csv"),
     },
     {
-        "id": "shield_mp",
-        "name": "쉴드 MP",
-        "trades_path": os.path.join(DATA_DIR, "manual", "shield_mp_trades.csv"),
-        "prices_path": os.path.join(DATA_DIR, "shield_mp_prices.csv"),
-        "out_path": os.path.join(DOCS_DIR, "shield_mp.html"),
-        "xlsx_path": os.path.join(DOWNLOADS_DIR, "shield_mp_history.xlsx"),
-    },
-    {
         "id": "mingu_mp",
         "name": "민구MP",
         "trades_path": os.path.join(DATA_DIR, "manual", "mingu_mp_trades.csv"),
@@ -84,7 +76,8 @@ LONG_SHORT_PORTFOLIOS = [
 # 마지막에 두고 싶다는 요청(2026-09-01)이 있어서 PORTFOLIOS 뒤에 그냥 이어붙이지 않고 직접 나열.
 _BY_ID = {p["id"]: p for p in PORTFOLIOS + LONG_SHORT_PORTFOLIOS}
 ALL_PORTFOLIOS = [_BY_ID[i] for i in [
-    "troy_mp", "shield_mp", "kosdaq_long_short_index", "mingu_mp", "research_mp",
+    # shield_mp는 2026-12-29 사용자 요청으로 삭제(기록은 data/manual/archive_20261229_shield_mp/)
+    "troy_mp", "kosdaq_long_short_index", "mingu_mp", "research_mp",
 ]]
 
 # 페이지 비밀번호(클라이언트 사이드 SHA-256 해시 - build_troy_mp_page.py 참고). 위 4개 MP는
