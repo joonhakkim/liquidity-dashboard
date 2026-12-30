@@ -1167,3 +1167,8 @@
 2026-12-28,kosdaq_long_short_index,new_entry_pct,DK센텔리안,086450,3.0,,2026-12-29T14:26:24.487001
 2026-12-28,kosdaq_long_short_index,new_entry_pct,디케이티,290550,5.0,,2026-12-29T14:26:24.487001
 2026-12-29,mingu_mp,reduce_pct,티엘비,356860,3.0,,2026-12-29T20:08:14.561247
+2026-12-29,kosdaq_long_short_index,short_contracts,코스닥150 선물,KQ150F,24.0,,2026-12-30T09:01:45.360231
+2026-12-29,kosdaq_long_short_index,increase_pct,RFHIC,218410,2.0,,2026-12-30T09:01:45.360231
+2026-12-29,kosdaq_long_short_index,increase_pct,루닛,328130,2.0,,2026-12-30T09:01:45.360231
+2026-12-29,kosdaq_long_short_index,increase_pct,카페24,042000,2.0,,2026-12-30T09:01:45.360231
+2026-12-29,kosdaq_long_short_index,exit,티에프이,425420,,,2026-12-30T09:01:45.360231
