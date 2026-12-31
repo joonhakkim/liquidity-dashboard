@@ -16,11 +16,11 @@
   },
   "investor_deposit": {
     "window_days": 1512,
-    "corr": -0.574,
+    "corr": -0.575,
     "n": 2054
   },
   "_meta": {
-    "generated_at": "2026-12-31T07:33:39.011819",
+    "generated_at": "2027-01-01T07:33:01.721315",
     "n_crash_events": 7,
     "future_window_days": 126
   }
